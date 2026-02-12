@@ -119,6 +119,14 @@ public class ClusterDescriptionService {
         sb.append("1. DESCRIPTION: What am I doing here? What is this group of photos documenting? ");
         sb.append("What kind of event or moment is captured? Answer in 20 words or less.\n\n");
         sb.append("2. LABEL: Create a short label of 3 words maximum that best describes this 'photo album'.\n\n");
+
+        sb.append("IMPORTANT RULES:\n");
+        sb.append("- Only use words like 'wedding', 'celebration', 'party', or 'feast' if the tags STRONGLY support it. ");
+        sb.append("For 'wedding', you need multiple occurrences of tags like bride, groom, wedding dress, ceremony, veil, bouquet. ");
+        sb.append("For 'party' or 'celebration', you need multiple tags like party, feast, cake, balloons, dancing, cheering. ");
+        sb.append("If the evidence is weak or ambiguous, use a more neutral description like 'gathering', 'social event', or 'outing'.\n");
+        sb.append("- Be specific and grounded: only describe what the tags actually show.\n\n");
+
         sb.append("Respond EXACTLY in this format (no extra text):\n");
         sb.append("DESCRIPTION: <your 20-word-max description>\n");
         sb.append("LABEL: <your 3-word-max label>\n");

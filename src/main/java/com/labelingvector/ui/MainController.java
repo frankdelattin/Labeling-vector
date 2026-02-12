@@ -56,6 +56,7 @@ public class MainController {
     @FXML private CheckBox useCropsCheckbox;
     @FXML private CheckBox writeXmpCheckbox;
     @FXML private CheckBox writeJsonCheckbox;
+    @FXML private Button runSequenceButton;
     @FXML private TitledPane settingsPane;
     @FXML private FlowPane photoFlowPane;
     @FXML private ScrollPane photoScrollPane;
@@ -75,6 +76,7 @@ public class MainController {
     private ObservableList<Cluster> clusters;
     private List<Photo> photos;
     private boolean modelInitialized = false;
+    private boolean sequenceRunning = false;
     private List<PhotoTile> currentTiles = new ArrayList<>();
     
     @FXML
@@ -97,6 +99,7 @@ public class MainController {
         
         progressBar.setVisible(false);
         runButton.setDisable(true);
+        runSequenceButton.setDisable(true);
         
         statusLabel.setText("Select a folder to begin");
     }
@@ -260,6 +263,7 @@ public class MainController {
         task.setOnSucceeded(e -> {
             modelInitialized = true;
             progressBar.setVisible(false);
+            runSequenceButton.setDisable(false);
             statusLabel.setText("Model ready. Select a cluster and click 'Tag' to process.");
         });
         
@@ -267,6 +271,113 @@ public class MainController {
             progressBar.setVisible(false);
             logger.error("Failed to initialize model", task.getException());
             showAlert("Failed to initialize CLIP model: " + task.getException().getMessage());
+        });
+        
+        new Thread(task).start();
+    }
+    
+    @FXML
+    private void onRunSequence() {
+        if (!modelInitialized) {
+            showAlert("Model not yet initialized. Please wait.");
+            return;
+        }
+        if (clusters.isEmpty()) {
+            showAlert("No clusters loaded. Load photos first.");
+            return;
+        }
+        if (sequenceRunning) {
+            showAlert("Sequence already running.");
+            return;
+        }
+        
+        sequenceRunning = true;
+        runButton.setDisable(true);
+        runSequenceButton.setDisable(true);
+        applyThresholds();
+        
+        logger.info("Starting sequence run for {} clusters", clusters.size());
+        statusLabel.setText(String.format("Sequence: starting %d clusters...", clusters.size()));
+        runNextCluster(0);
+    }
+    
+    private void runNextCluster(int index) {
+        if (index >= clusters.size()) {
+            sequenceRunning = false;
+            runButton.setDisable(false);
+            runSequenceButton.setDisable(false);
+            statusLabel.setText(String.format("Sequence complete: %d clusters processed", clusters.size()));
+            logger.info("Sequence run complete: {} clusters", clusters.size());
+            return;
+        }
+        
+        Cluster cluster = clusters.get(index);
+        clusterListView.getSelectionModel().select(cluster);
+        
+        statusLabel.setText(String.format("Sequence [%d/%d]: Processing cluster %d (%d photos)...",
+            index + 1, clusters.size(), cluster.getId(), cluster.getPhotoCount()));
+        progressBar.setVisible(true);
+        progressBar.setProgress(0);
+        
+        int total = cluster.getPhotoCount();
+        
+        Task<Void> task = new Task<>() {
+            @Override
+            protected Void call() throws Exception {
+                labelingService.processCluster(cluster, processed -> {
+                    Platform.runLater(() -> {
+                        progressBar.setProgress((double) processed / total);
+                        statusLabel.setText(String.format("Sequence [%d/%d]: Cluster %d - %d/%d photos...",
+                            index + 1, clusters.size(), cluster.getId(), processed, total));
+                    });
+                });
+                
+                if (writeXmpCheckbox != null && writeXmpCheckbox.isSelected()) {
+                    for (Photo photo : cluster.getPhotos()) {
+                        if (photo.getMetadata() != null) {
+                            metadataWriter.writeXmpSidecar(photo);
+                        }
+                    }
+                }
+                
+                if (writeJsonCheckbox != null && writeJsonCheckbox.isSelected()) {
+                    for (Photo photo : cluster.getPhotos()) {
+                        if (photo.getMetadata() != null) {
+                            metadataWriter.writeJsonMetadata(photo);
+                        }
+                    }
+                }
+                
+                Platform.runLater(() -> statusLabel.setText(
+                    String.format("Sequence [%d/%d]: Generating description for cluster %d...",
+                        index + 1, clusters.size(), cluster.getId())));
+                clusterDescriber.describeCluster(cluster);
+                
+                return null;
+            }
+        };
+        
+        task.setOnSucceeded(e -> {
+            String descInfo = cluster.getLabel() != null
+                ? String.format(" → \"%s\"", cluster.getLabel())
+                : "";
+            logger.info("Sequence [{}/{}]: Cluster {} done{}",
+                index + 1, clusters.size(), cluster.getId(), descInfo);
+            statusLabel.setText(String.format("Sequence [%d/%d]: Cluster %d done%s",
+                index + 1, clusters.size(), cluster.getId(), descInfo));
+            clusterListView.refresh();
+            refreshPhotoTiles();
+            
+            // Move to next cluster
+            runNextCluster(index + 1);
+        });
+        
+        task.setOnFailed(e -> {
+            logger.error("Sequence: Failed on cluster {}", cluster.getId(), task.getException());
+            statusLabel.setText(String.format("Sequence [%d/%d]: Cluster %d FAILED - skipping...",
+                index + 1, clusters.size(), cluster.getId()));
+            // Continue to next cluster even on failure
+            runNextCluster(index + 1);
         });
         
         new Thread(task).start();

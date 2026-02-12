@@ -102,6 +102,8 @@
                         <Region HBox.hgrow="ALWAYS"/>
                         <Button fx:id="runButton" text="Tag Selected Cluster" onAction="#onRun" 
                                 styleClass="primary-button" prefWidth="180" prefHeight="35"/>
+                        <Button fx:id="runSequenceButton" text="Run Sequence" onAction="#onRunSequence" 
+                                styleClass="primary-button" prefWidth="140" prefHeight="35"/>
                     </HBox>
                 </VBox>
             </TitledPane>
