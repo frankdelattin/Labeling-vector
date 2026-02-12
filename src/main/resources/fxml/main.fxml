@@ -65,9 +65,9 @@
                     
                     <GridPane hgap="12" vgap="8">
                         <Label text="Tags:" GridPane.rowIndex="0" GridPane.columnIndex="0"/>
-                        <Slider fx:id="tagsThresholdSlider" min="0.1" max="0.5" value="0.23" 
+                        <Slider fx:id="tagsThresholdSlider" min="0.1" max="0.5" value="0.25" 
                                 GridPane.rowIndex="0" GridPane.columnIndex="1" GridPane.hgrow="ALWAYS"/>
-                        <Label fx:id="tagsThresholdLabel" text="0.23" prefWidth="35"
+                        <Label fx:id="tagsThresholdLabel" text="0.25" prefWidth="35"
                                GridPane.rowIndex="0" GridPane.columnIndex="2"/>
                         
                         <Label text="Scenes:" GridPane.rowIndex="0" GridPane.columnIndex="3"/>
@@ -77,21 +77,21 @@
                                GridPane.rowIndex="0" GridPane.columnIndex="5"/>
                         
                         <Label text="Objects:" GridPane.rowIndex="1" GridPane.columnIndex="0"/>
-                        <Slider fx:id="objectsThresholdSlider" min="0.1" max="0.5" value="0.24"
+                        <Slider fx:id="objectsThresholdSlider" min="0.1" max="0.5" value="0.27"
                                 GridPane.rowIndex="1" GridPane.columnIndex="1" GridPane.hgrow="ALWAYS"/>
-                        <Label fx:id="objectsThresholdLabel" text="0.24" prefWidth="35"
+                        <Label fx:id="objectsThresholdLabel" text="0.27" prefWidth="35"
                                GridPane.rowIndex="1" GridPane.columnIndex="2"/>
                         
                         <Label text="Activities:" GridPane.rowIndex="1" GridPane.columnIndex="3"/>
-                        <Slider fx:id="activitiesThresholdSlider" min="0.1" max="0.5" value="0.23"
+                        <Slider fx:id="activitiesThresholdSlider" min="0.1" max="0.5" value="0.26"
                                 GridPane.rowIndex="1" GridPane.columnIndex="4" GridPane.hgrow="ALWAYS"/>
-                        <Label fx:id="activitiesThresholdLabel" text="0.23" prefWidth="35"
+                        <Label fx:id="activitiesThresholdLabel" text="0.26" prefWidth="35"
                                GridPane.rowIndex="1" GridPane.columnIndex="5"/>
                         
                         <Label text="Properties:" GridPane.rowIndex="2" GridPane.columnIndex="0"/>
-                        <Slider fx:id="propertiesThresholdSlider" min="0.1" max="0.5" value="0.22"
+                        <Slider fx:id="propertiesThresholdSlider" min="0.1" max="0.5" value="0.24"
                                 GridPane.rowIndex="2" GridPane.columnIndex="1" GridPane.hgrow="ALWAYS"/>
-                        <Label fx:id="propertiesThresholdLabel" text="0.22" prefWidth="35"
+                        <Label fx:id="propertiesThresholdLabel" text="0.24" prefWidth="35"
                                GridPane.rowIndex="2" GridPane.columnIndex="2"/>
                     </GridPane>
                     
