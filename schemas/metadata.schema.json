@@ -1,0 +1,151 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ImageMetadata",
+  "description": "Metadata extracted from an image using CLIP vectorization",
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "string",
+      "description": "Schema version"
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the metadata was extracted"
+    },
+    "source_file": {
+      "type": "string",
+      "description": "Original image file path"
+    },
+    "exif": {
+      "type": "object",
+      "properties": {
+        "datetime_original": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "gps_latitude": {
+          "type": "number"
+        },
+        "gps_longitude": {
+          "type": "number"
+        },
+        "camera_make": {
+          "type": "string"
+        },
+        "camera_model": {
+          "type": "string"
+        }
+      }
+    },
+    "top_tags": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/labelHit"
+      },
+      "description": "Top-level category tags"
+    },
+    "scenes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/labelHit"
+      },
+      "description": "Scene/background classifications"
+    },
+    "objects": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/labelHit"
+      },
+      "description": "Detected objects"
+    },
+    "activities": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/labelHit"
+      },
+      "description": "Detected activities/events"
+    },
+    "properties": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/labelHit"
+      },
+      "description": "Photo properties (indoor/outdoor, etc.)"
+    },
+    "quality": {
+      "type": "object",
+      "properties": {
+        "brightness": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "contrast": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "blur_score": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "sharpness": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      }
+    },
+    "colors": {
+      "type": "object",
+      "properties": {
+        "dominant_colors": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "hex": { "type": "string" },
+              "percentage": { "type": "number" }
+            }
+          }
+        },
+        "is_colorful": { "type": "boolean" },
+        "is_monochrome": { "type": "boolean" }
+      }
+    },
+    "debug": {
+      "type": "object",
+      "properties": {
+        "model": { "type": "string" },
+        "crops_used": { "type": "integer" },
+        "processing_time_ms": { "type": "integer" }
+      }
+    }
+  },
+  "required": ["version", "timestamp", "source_file", "top_tags"],
+  "$defs": {
+    "labelHit": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string",
+          "description": "The label name"
+        },
+        "score": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Cosine similarity score"
+        },
+        "evidence": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Supporting evidence (e.g., crop regions)"
+        }
+      },
+      "required": ["label", "score"]
+    }
+  }
+}

@@ -1,0 +1,28 @@
+module com.labelingvector {
+    requires javafx.controls;
+    requires javafx.fxml;
+    requires javafx.swing;
+    requires com.google.gson;
+    requires org.slf4j;
+    requires ai.djl.api;
+    requires ai.djl.pytorch_engine;
+    requires ai.djl.tokenizers;
+    requires metadata.extractor;
+    requires java.desktop;
+    
+    uses ai.djl.repository.zoo.ZooProvider;
+    uses ai.djl.engine.EngineProvider;
+    
+    opens com.labelingvector to javafx.fxml;
+    opens com.labelingvector.ui to javafx.fxml;
+    opens com.labelingvector.model to com.google.gson;
+    opens com.labelingvector.service to com.google.gson;
+    opens com.labelingvector.clip to com.google.gson;
+    
+    exports com.labelingvector;
+    exports com.labelingvector.ui;
+    exports com.labelingvector.model;
+    exports com.labelingvector.service;
+    exports com.labelingvector.clip;
+    exports com.labelingvector.util;
+}

@@ -1,0 +1,2696 @@
+{
+  "version": "v1",
+  "model": "ViT-B-32-openai",
+  "embedding_dim": 512,
+  "total_embeddings": 384,
+  "entries": [
+    {
+      "label": "nature",
+      "group": "top_tags",
+      "offset": 0,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "culture",
+      "group": "top_tags",
+      "offset": 1,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "city",
+      "group": "top_tags",
+      "offset": 2,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "sports",
+      "group": "top_tags",
+      "offset": 3,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "food",
+      "group": "top_tags",
+      "offset": 4,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "celebration",
+      "group": "top_tags",
+      "offset": 5,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "travel",
+      "group": "top_tags",
+      "offset": 6,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "people",
+      "group": "top_tags",
+      "offset": 7,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "work",
+      "group": "top_tags",
+      "offset": 8,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "animals",
+      "group": "top_tags",
+      "offset": 9,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "street",
+      "group": "scenes",
+      "offset": 10,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "city street",
+      "group": "scenes",
+      "offset": 11,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "downtown",
+      "group": "scenes",
+      "offset": 12,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "residential neighborhood",
+      "group": "scenes",
+      "offset": 13,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "suburb",
+      "group": "scenes",
+      "offset": 14,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "old town",
+      "group": "scenes",
+      "offset": 15,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "city skyline",
+      "group": "scenes",
+      "offset": 16,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "bridge",
+      "group": "scenes",
+      "offset": 17,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "square",
+      "group": "scenes",
+      "offset": 18,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "plaza",
+      "group": "scenes",
+      "offset": 19,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "market",
+      "group": "scenes",
+      "offset": 20,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "alley",
+      "group": "scenes",
+      "offset": 21,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "park",
+      "group": "scenes",
+      "offset": 22,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "garden",
+      "group": "scenes",
+      "offset": 23,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "playground",
+      "group": "scenes",
+      "offset": 24,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "zoo",
+      "group": "scenes",
+      "offset": 25,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "botanical garden",
+      "group": "scenes",
+      "offset": 26,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "forest",
+      "group": "scenes",
+      "offset": 27,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "woods",
+      "group": "scenes",
+      "offset": 28,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "jungle",
+      "group": "scenes",
+      "offset": 29,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "rainforest",
+      "group": "scenes",
+      "offset": 30,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "mountain",
+      "group": "scenes",
+      "offset": 31,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "hill",
+      "group": "scenes",
+      "offset": 32,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "valley",
+      "group": "scenes",
+      "offset": 33,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "lake",
+      "group": "scenes",
+      "offset": 34,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "river",
+      "group": "scenes",
+      "offset": 35,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "waterfall",
+      "group": "scenes",
+      "offset": 36,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "ocean",
+      "group": "scenes",
+      "offset": 37,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "sea",
+      "group": "scenes",
+      "offset": 38,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "coast",
+      "group": "scenes",
+      "offset": 39,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "beach",
+      "group": "scenes",
+      "offset": 40,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "cliff",
+      "group": "scenes",
+      "offset": 41,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "countryside",
+      "group": "scenes",
+      "offset": 42,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "farm",
+      "group": "scenes",
+      "offset": 43,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "field",
+      "group": "scenes",
+      "offset": 44,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "meadow",
+      "group": "scenes",
+      "offset": 45,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "desert",
+      "group": "scenes",
+      "offset": 46,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "canyon",
+      "group": "scenes",
+      "offset": 47,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "snowy landscape",
+      "group": "scenes",
+      "offset": 48,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "ski resort",
+      "group": "scenes",
+      "offset": 49,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "trail",
+      "group": "scenes",
+      "offset": 50,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "campsite",
+      "group": "scenes",
+      "offset": 51,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "stadium",
+      "group": "scenes",
+      "offset": 52,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "sports field",
+      "group": "scenes",
+      "offset": 53,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "gym",
+      "group": "scenes",
+      "offset": 54,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "swimming pool",
+      "group": "scenes",
+      "offset": 55,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "tennis court",
+      "group": "scenes",
+      "offset": 56,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "basketball court",
+      "group": "scenes",
+      "offset": 57,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "restaurant",
+      "group": "scenes",
+      "offset": 58,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "cafe",
+      "group": "scenes",
+      "offset": 59,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "bar",
+      "group": "scenes",
+      "offset": 60,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "bakery",
+      "group": "scenes",
+      "offset": 61,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "kitchen",
+      "group": "scenes",
+      "offset": 62,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "dining room",
+      "group": "scenes",
+      "offset": 63,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "museum",
+      "group": "scenes",
+      "offset": 64,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "art gallery",
+      "group": "scenes",
+      "offset": 65,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "theater",
+      "group": "scenes",
+      "offset": 66,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "concert hall",
+      "group": "scenes",
+      "offset": 67,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "opera house",
+      "group": "scenes",
+      "offset": 68,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "cinema",
+      "group": "scenes",
+      "offset": 69,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "church",
+      "group": "scenes",
+      "offset": 70,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "cathedral",
+      "group": "scenes",
+      "offset": 71,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "temple",
+      "group": "scenes",
+      "offset": 72,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "mosque",
+      "group": "scenes",
+      "offset": 73,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "synagogue",
+      "group": "scenes",
+      "offset": 74,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "castle",
+      "group": "scenes",
+      "offset": 75,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "palace",
+      "group": "scenes",
+      "offset": 76,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "monument",
+      "group": "scenes",
+      "offset": 77,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "ruins",
+      "group": "scenes",
+      "offset": 78,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "historic site",
+      "group": "scenes",
+      "offset": 79,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "airport",
+      "group": "scenes",
+      "offset": 80,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "train station",
+      "group": "scenes",
+      "offset": 81,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "subway station",
+      "group": "scenes",
+      "offset": 82,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "bus stop",
+      "group": "scenes",
+      "offset": 83,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "hotel",
+      "group": "scenes",
+      "offset": 84,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "lobby",
+      "group": "scenes",
+      "offset": 85,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "office",
+      "group": "scenes",
+      "offset": 86,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "coworking space",
+      "group": "scenes",
+      "offset": 87,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "classroom",
+      "group": "scenes",
+      "offset": 88,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "library",
+      "group": "scenes",
+      "offset": 89,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "shopping mall",
+      "group": "scenes",
+      "offset": 90,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "store",
+      "group": "scenes",
+      "offset": 91,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "supermarket",
+      "group": "scenes",
+      "offset": 92,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "bookstore",
+      "group": "scenes",
+      "offset": 93,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "home interior",
+      "group": "scenes",
+      "offset": 94,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "living room",
+      "group": "scenes",
+      "offset": 95,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "bedroom",
+      "group": "scenes",
+      "offset": 96,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "bathroom",
+      "group": "scenes",
+      "offset": 97,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "balcony",
+      "group": "scenes",
+      "offset": 98,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "workshop",
+      "group": "scenes",
+      "offset": 99,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "factory",
+      "group": "scenes",
+      "offset": 100,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "construction site",
+      "group": "scenes",
+      "offset": 101,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "warehouse",
+      "group": "scenes",
+      "offset": 102,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "hospital",
+      "group": "scenes",
+      "offset": 103,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "clinic",
+      "group": "scenes",
+      "offset": 104,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "pharmacy",
+      "group": "scenes",
+      "offset": 105,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "conference room",
+      "group": "scenes",
+      "offset": 106,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "wedding venue",
+      "group": "scenes",
+      "offset": 107,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "banquet hall",
+      "group": "scenes",
+      "offset": 108,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "festival grounds",
+      "group": "scenes",
+      "offset": 109,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "fair",
+      "group": "scenes",
+      "offset": 110,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "amusement park",
+      "group": "scenes",
+      "offset": 111,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "road",
+      "group": "scenes",
+      "offset": 112,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "highway",
+      "group": "scenes",
+      "offset": 113,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "parking lot",
+      "group": "scenes",
+      "offset": 114,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "harbor",
+      "group": "scenes",
+      "offset": 115,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "marina",
+      "group": "scenes",
+      "offset": 116,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "boat dock",
+      "group": "scenes",
+      "offset": 117,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "mountain cabin",
+      "group": "scenes",
+      "offset": 118,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "village",
+      "group": "scenes",
+      "offset": 119,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "town square",
+      "group": "scenes",
+      "offset": 120,
+      "threshold": 0.24,
+      "top_k": 5
+    },
+    {
+      "label": "person",
+      "group": "objects",
+      "offset": 121,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "baby",
+      "group": "objects",
+      "offset": 122,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "child",
+      "group": "objects",
+      "offset": 123,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "man",
+      "group": "objects",
+      "offset": 124,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "woman",
+      "group": "objects",
+      "offset": 125,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "group of people",
+      "group": "objects",
+      "offset": 126,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "crowd",
+      "group": "objects",
+      "offset": 127,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "dog",
+      "group": "objects",
+      "offset": 128,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "cat",
+      "group": "objects",
+      "offset": 129,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "horse",
+      "group": "objects",
+      "offset": 130,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "bird",
+      "group": "objects",
+      "offset": 131,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "duck",
+      "group": "objects",
+      "offset": 132,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "swan",
+      "group": "objects",
+      "offset": 133,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "cow",
+      "group": "objects",
+      "offset": 134,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "sheep",
+      "group": "objects",
+      "offset": 135,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "goat",
+      "group": "objects",
+      "offset": 136,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "car",
+      "group": "objects",
+      "offset": 137,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "truck",
+      "group": "objects",
+      "offset": 138,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "bus",
+      "group": "objects",
+      "offset": 139,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "train",
+      "group": "objects",
+      "offset": 140,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "tram",
+      "group": "objects",
+      "offset": 141,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "subway",
+      "group": "objects",
+      "offset": 142,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "airplane",
+      "group": "objects",
+      "offset": 143,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "boat",
+      "group": "objects",
+      "offset": 144,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "ship",
+      "group": "objects",
+      "offset": 145,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "bicycle",
+      "group": "objects",
+      "offset": 146,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "motorcycle",
+      "group": "objects",
+      "offset": 147,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "scooter",
+      "group": "objects",
+      "offset": 148,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "skateboard",
+      "group": "objects",
+      "offset": 149,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "building",
+      "group": "objects",
+      "offset": 150,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "house",
+      "group": "objects",
+      "offset": 151,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "apartment building",
+      "group": "objects",
+      "offset": 152,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "skyscraper",
+      "group": "objects",
+      "offset": 153,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "tower",
+      "group": "objects",
+      "offset": 154,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "bridge",
+      "group": "objects",
+      "offset": 155,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "road",
+      "group": "objects",
+      "offset": 156,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "street sign",
+      "group": "objects",
+      "offset": 157,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "traffic light",
+      "group": "objects",
+      "offset": 158,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "crosswalk",
+      "group": "objects",
+      "offset": 159,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "tree",
+      "group": "objects",
+      "offset": 160,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "flower",
+      "group": "objects",
+      "offset": 161,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "grass",
+      "group": "objects",
+      "offset": 162,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "mountain",
+      "group": "objects",
+      "offset": 163,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "rock",
+      "group": "objects",
+      "offset": 164,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "sand",
+      "group": "objects",
+      "offset": 165,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "snow",
+      "group": "objects",
+      "offset": 166,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "water",
+      "group": "objects",
+      "offset": 167,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "bench",
+      "group": "objects",
+      "offset": 168,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "fountain",
+      "group": "objects",
+      "offset": 169,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "statue",
+      "group": "objects",
+      "offset": 170,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "phone",
+      "group": "objects",
+      "offset": 171,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "smartphone",
+      "group": "objects",
+      "offset": 172,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "camera",
+      "group": "objects",
+      "offset": 173,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "laptop",
+      "group": "objects",
+      "offset": 174,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "tablet",
+      "group": "objects",
+      "offset": 175,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "headphones",
+      "group": "objects",
+      "offset": 176,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "book",
+      "group": "objects",
+      "offset": 177,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "newspaper",
+      "group": "objects",
+      "offset": 178,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "bag",
+      "group": "objects",
+      "offset": 179,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "backpack",
+      "group": "objects",
+      "offset": 180,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "suitcase",
+      "group": "objects",
+      "offset": 181,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "handbag",
+      "group": "objects",
+      "offset": 182,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "wallet",
+      "group": "objects",
+      "offset": 183,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "hat",
+      "group": "objects",
+      "offset": 184,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "cap",
+      "group": "objects",
+      "offset": 185,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "sunglasses",
+      "group": "objects",
+      "offset": 186,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "scarf",
+      "group": "objects",
+      "offset": 187,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "jacket",
+      "group": "objects",
+      "offset": 188,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "coat",
+      "group": "objects",
+      "offset": 189,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "dress",
+      "group": "objects",
+      "offset": 190,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "suit",
+      "group": "objects",
+      "offset": 191,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "shoes",
+      "group": "objects",
+      "offset": 192,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "sneakers",
+      "group": "objects",
+      "offset": 193,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "boots",
+      "group": "objects",
+      "offset": 194,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "watch",
+      "group": "objects",
+      "offset": 195,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "jewelry",
+      "group": "objects",
+      "offset": 196,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "bottle",
+      "group": "objects",
+      "offset": 197,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "cup",
+      "group": "objects",
+      "offset": 198,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "glass",
+      "group": "objects",
+      "offset": 199,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "mug",
+      "group": "objects",
+      "offset": 200,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "plate",
+      "group": "objects",
+      "offset": 201,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "bowl",
+      "group": "objects",
+      "offset": 202,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "fork",
+      "group": "objects",
+      "offset": 203,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "knife",
+      "group": "objects",
+      "offset": 204,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "spoon",
+      "group": "objects",
+      "offset": 205,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "coffee",
+      "group": "objects",
+      "offset": 206,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "tea",
+      "group": "objects",
+      "offset": 207,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "beer",
+      "group": "objects",
+      "offset": 208,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "wine",
+      "group": "objects",
+      "offset": 209,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "cocktail",
+      "group": "objects",
+      "offset": 210,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "pizza",
+      "group": "objects",
+      "offset": 211,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "burger",
+      "group": "objects",
+      "offset": 212,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "sandwich",
+      "group": "objects",
+      "offset": 213,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "pasta",
+      "group": "objects",
+      "offset": 214,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "salad",
+      "group": "objects",
+      "offset": 215,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "steak",
+      "group": "objects",
+      "offset": 216,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "sushi",
+      "group": "objects",
+      "offset": 217,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "cake",
+      "group": "objects",
+      "offset": 218,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "bread",
+      "group": "objects",
+      "offset": 219,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "croissant",
+      "group": "objects",
+      "offset": 220,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "ice cream",
+      "group": "objects",
+      "offset": 221,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "fruit",
+      "group": "objects",
+      "offset": 222,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "apple",
+      "group": "objects",
+      "offset": 223,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "banana",
+      "group": "objects",
+      "offset": 224,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "vegetables",
+      "group": "objects",
+      "offset": 225,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "flag",
+      "group": "objects",
+      "offset": 226,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "balloon",
+      "group": "objects",
+      "offset": 227,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "gift",
+      "group": "objects",
+      "offset": 228,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "candle",
+      "group": "objects",
+      "offset": 229,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "fireworks",
+      "group": "objects",
+      "offset": 230,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "musical instrument",
+      "group": "objects",
+      "offset": 231,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "guitar",
+      "group": "objects",
+      "offset": 232,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "piano",
+      "group": "objects",
+      "offset": 233,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "drum",
+      "group": "objects",
+      "offset": 234,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "microphone",
+      "group": "objects",
+      "offset": 235,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "stage",
+      "group": "objects",
+      "offset": 236,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "speaker",
+      "group": "objects",
+      "offset": 237,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "spotlight",
+      "group": "objects",
+      "offset": 238,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "soccer ball",
+      "group": "objects",
+      "offset": 239,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "basketball",
+      "group": "objects",
+      "offset": 240,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "tennis racket",
+      "group": "objects",
+      "offset": 241,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "baseball bat",
+      "group": "objects",
+      "offset": 242,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "skis",
+      "group": "objects",
+      "offset": 243,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "snowboard",
+      "group": "objects",
+      "offset": 244,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "helmet",
+      "group": "objects",
+      "offset": 245,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "tent",
+      "group": "objects",
+      "offset": 246,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "campfire",
+      "group": "objects",
+      "offset": 247,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "map",
+      "group": "objects",
+      "offset": 248,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "passport",
+      "group": "objects",
+      "offset": 249,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "menu",
+      "group": "objects",
+      "offset": 250,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "sign",
+      "group": "objects",
+      "offset": 251,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "poster",
+      "group": "objects",
+      "offset": 252,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "painting",
+      "group": "objects",
+      "offset": 253,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "sculpture",
+      "group": "objects",
+      "offset": 254,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "flowers bouquet",
+      "group": "objects",
+      "offset": 255,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "chair",
+      "group": "objects",
+      "offset": 256,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "table",
+      "group": "objects",
+      "offset": 257,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "sofa",
+      "group": "objects",
+      "offset": 258,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "bed",
+      "group": "objects",
+      "offset": 259,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "window",
+      "group": "objects",
+      "offset": 260,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "door",
+      "group": "objects",
+      "offset": 261,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "mirror",
+      "group": "objects",
+      "offset": 262,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "tv",
+      "group": "objects",
+      "offset": 263,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "monitor",
+      "group": "objects",
+      "offset": 264,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "food tray",
+      "group": "objects",
+      "offset": 265,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "bicycle helmet",
+      "group": "objects",
+      "offset": 266,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "stroller",
+      "group": "objects",
+      "offset": 267,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "umbrella",
+      "group": "objects",
+      "offset": 268,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "camera tripod",
+      "group": "objects",
+      "offset": 269,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "pet leash",
+      "group": "objects",
+      "offset": 270,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "cake candles",
+      "group": "objects",
+      "offset": 271,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "wedding ring",
+      "group": "objects",
+      "offset": 272,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "bouquet",
+      "group": "objects",
+      "offset": 273,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "graduation cap",
+      "group": "objects",
+      "offset": 274,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "sports jersey",
+      "group": "objects",
+      "offset": 275,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "trophy",
+      "group": "objects",
+      "offset": 276,
+      "threshold": 0.24,
+      "top_k": 12
+    },
+    {
+      "label": "walking",
+      "group": "activities",
+      "offset": 277,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "running",
+      "group": "activities",
+      "offset": 278,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "jogging",
+      "group": "activities",
+      "offset": 279,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "hiking",
+      "group": "activities",
+      "offset": 280,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "cycling",
+      "group": "activities",
+      "offset": 281,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "skiing",
+      "group": "activities",
+      "offset": 282,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "snowboarding",
+      "group": "activities",
+      "offset": 283,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "swimming",
+      "group": "activities",
+      "offset": 284,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "playing soccer",
+      "group": "activities",
+      "offset": 285,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "playing basketball",
+      "group": "activities",
+      "offset": 286,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "playing tennis",
+      "group": "activities",
+      "offset": 287,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "playing volleyball",
+      "group": "activities",
+      "offset": 288,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "working out",
+      "group": "activities",
+      "offset": 289,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "yoga",
+      "group": "activities",
+      "offset": 290,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "dancing",
+      "group": "activities",
+      "offset": 291,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "singing",
+      "group": "activities",
+      "offset": 292,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "playing music",
+      "group": "activities",
+      "offset": 293,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "performing on stage",
+      "group": "activities",
+      "offset": 294,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "eating",
+      "group": "activities",
+      "offset": 295,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "drinking",
+      "group": "activities",
+      "offset": 296,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "cooking",
+      "group": "activities",
+      "offset": 297,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "baking",
+      "group": "activities",
+      "offset": 298,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "having dinner",
+      "group": "activities",
+      "offset": 299,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "having lunch",
+      "group": "activities",
+      "offset": 300,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "having breakfast",
+      "group": "activities",
+      "offset": 301,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "shopping",
+      "group": "activities",
+      "offset": 302,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "sightseeing",
+      "group": "activities",
+      "offset": 303,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "taking photos",
+      "group": "activities",
+      "offset": 304,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "traveling",
+      "group": "activities",
+      "offset": 305,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "camping",
+      "group": "activities",
+      "offset": 306,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "picnic",
+      "group": "activities",
+      "offset": 307,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "studying",
+      "group": "activities",
+      "offset": 308,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "reading",
+      "group": "activities",
+      "offset": 309,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "working on laptop",
+      "group": "activities",
+      "offset": 310,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "meeting",
+      "group": "activities",
+      "offset": 311,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "presenting",
+      "group": "activities",
+      "offset": 312,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "driving",
+      "group": "activities",
+      "offset": 313,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "riding a bike",
+      "group": "activities",
+      "offset": 314,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "riding a train",
+      "group": "activities",
+      "offset": 315,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "flying",
+      "group": "activities",
+      "offset": 316,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "wedding ceremony",
+      "group": "activities",
+      "offset": 317,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "wedding reception",
+      "group": "activities",
+      "offset": 318,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "birthday party",
+      "group": "activities",
+      "offset": 319,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "celebrating",
+      "group": "activities",
+      "offset": 320,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "toasting",
+      "group": "activities",
+      "offset": 321,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "graduation ceremony",
+      "group": "activities",
+      "offset": 322,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "concert",
+      "group": "activities",
+      "offset": 323,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "festival",
+      "group": "activities",
+      "offset": 324,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "parade",
+      "group": "activities",
+      "offset": 325,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "sports match",
+      "group": "activities",
+      "offset": 326,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "race event",
+      "group": "activities",
+      "offset": 327,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "museum visit",
+      "group": "activities",
+      "offset": 328,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "art exhibition",
+      "group": "activities",
+      "offset": 329,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "going to the beach",
+      "group": "activities",
+      "offset": 330,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "boat trip",
+      "group": "activities",
+      "offset": 331,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "visiting a city",
+      "group": "activities",
+      "offset": 332,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "visiting a monument",
+      "group": "activities",
+      "offset": 333,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "playing with pets",
+      "group": "activities",
+      "offset": 334,
+      "threshold": 0.23,
+      "top_k": 5
+    },
+    {
+      "label": "indoor",
+      "group": "properties",
+      "offset": 335,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "outdoor",
+      "group": "properties",
+      "offset": 336,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "daytime",
+      "group": "properties",
+      "offset": 337,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "night",
+      "group": "properties",
+      "offset": 338,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "sunset",
+      "group": "properties",
+      "offset": 339,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "sunrise",
+      "group": "properties",
+      "offset": 340,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "golden hour",
+      "group": "properties",
+      "offset": 341,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "rainy",
+      "group": "properties",
+      "offset": 342,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "snowy",
+      "group": "properties",
+      "offset": 343,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "foggy",
+      "group": "properties",
+      "offset": 344,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "cloudy",
+      "group": "properties",
+      "offset": 345,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "sunny",
+      "group": "properties",
+      "offset": 346,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "portrait",
+      "group": "properties",
+      "offset": 347,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "landscape",
+      "group": "properties",
+      "offset": 348,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "close-up",
+      "group": "properties",
+      "offset": 349,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "wide shot",
+      "group": "properties",
+      "offset": 350,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "macro",
+      "group": "properties",
+      "offset": 351,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "selfie",
+      "group": "properties",
+      "offset": 352,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "group photo",
+      "group": "properties",
+      "offset": 353,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "crowd",
+      "group": "properties",
+      "offset": 354,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "empty scene",
+      "group": "properties",
+      "offset": 355,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "motion blur",
+      "group": "properties",
+      "offset": 356,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "sharp",
+      "group": "properties",
+      "offset": 357,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "blurry",
+      "group": "properties",
+      "offset": 358,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "low light",
+      "group": "properties",
+      "offset": 359,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "flash photo",
+      "group": "properties",
+      "offset": 360,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "formal",
+      "group": "properties",
+      "offset": 361,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "casual",
+      "group": "properties",
+      "offset": 362,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "urban",
+      "group": "properties",
+      "offset": 363,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "rural",
+      "group": "properties",
+      "offset": 364,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "natural setting",
+      "group": "properties",
+      "offset": 365,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "waterfront",
+      "group": "properties",
+      "offset": 366,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "mountainous",
+      "group": "properties",
+      "offset": 367,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "forest setting",
+      "group": "properties",
+      "offset": 368,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "beach setting",
+      "group": "properties",
+      "offset": 369,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "cute",
+      "group": "properties",
+      "offset": 370,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "romantic",
+      "group": "properties",
+      "offset": 371,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "dramatic lighting",
+      "group": "properties",
+      "offset": 372,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "high contrast",
+      "group": "properties",
+      "offset": 373,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "low contrast",
+      "group": "properties",
+      "offset": 374,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "colorful",
+      "group": "properties",
+      "offset": 375,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "monochrome",
+      "group": "properties",
+      "offset": 376,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "black and white",
+      "group": "properties",
+      "offset": 377,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "text visible",
+      "group": "properties",
+      "offset": 378,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "signage",
+      "group": "properties",
+      "offset": 379,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "artistic",
+      "group": "properties",
+      "offset": 380,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "documentary",
+      "group": "properties",
+      "offset": 381,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "front view",
+      "group": "properties",
+      "offset": 382,
+      "threshold": 0.22,
+      "top_k": 8
+    },
+    {
+      "label": "aerial view",
+      "group": "properties",
+      "offset": 383,
+      "threshold": 0.22,
+      "top_k": 8
+    }
+  ]
+}

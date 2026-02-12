@@ -1,0 +1,45 @@
+{
+  "version": "v1",
+  "prompt_templates": {
+    "object_prompts": [
+      "a photo of {label}",
+      "a close-up photo of {label}",
+      "a photo containing {label}",
+      "a {label} in a photo",
+      "a photo of a {label}",
+      "a realistic photo of {label}",
+      "a picture of {label}",
+      "{label}"
+    ],
+    "scene_prompts": [
+      "a photo of a {label}",
+      "a photo taken in a {label}",
+      "a photo of the background showing {label}",
+      "a scene of {label}",
+      "{label}"
+    ],
+    "activity_prompts": [
+      "a photo of people {label}",
+      "a photo of {label}",
+      "a scene of {label}",
+      "{label}"
+    ],
+    "property_prompts": [
+      "this photo is {label}",
+      "a {label} photo",
+      "{label}"
+    ],
+    "tag_prompts": [
+      "this photo is about {label}",
+      "a {label} photo",
+      "{label}"
+    ]
+  },
+  "group_to_prompt_type": {
+    "top_tags": "tag_prompts",
+    "scenes": "scene_prompts",
+    "objects": "object_prompts",
+    "activities": "activity_prompts",
+    "properties": "property_prompts"
+  }
+}

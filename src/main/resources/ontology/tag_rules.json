@@ -1,0 +1,65 @@
+{
+  "version": "v1",
+  "tag_mapping_rules": [
+    {
+      "whenAny": ["forest", "mountain", "lake", "beach", "waterfall", "trail", "campsite", "woods", "jungle", "rainforest", "valley", "river", "ocean", "sea", "coast", "cliff", "countryside", "meadow", "desert", "canyon", "snowy landscape", "hiking", "camping"],
+      "addTags": ["nature", "travel"]
+    },
+    {
+      "whenAny": ["museum", "art gallery", "theater", "concert hall", "opera house", "historic site", "monument", "cathedral", "temple", "mosque", "synagogue", "church", "castle", "palace", "ruins", "museum visit", "art exhibition"],
+      "addTags": ["culture", "travel"]
+    },
+    {
+      "whenAny": ["city street", "downtown", "skyline", "subway station", "bridge", "shopping mall", "city skyline", "urban", "street", "plaza", "market", "visiting a city"],
+      "addTags": ["city", "travel"]
+    },
+    {
+      "whenAny": ["pizza", "sushi", "cake", "coffee", "restaurant", "cafe", "menu", "cooking", "having dinner", "having lunch", "having breakfast", "eating", "drinking", "bakery", "kitchen", "dining room", "burger", "sandwich", "pasta", "salad", "steak", "bread", "croissant", "ice cream", "fruit", "baking"],
+      "addTags": ["food"]
+    },
+    {
+      "whenAny": ["birthday party", "wedding ceremony", "wedding reception", "festival", "parade", "fireworks", "gift", "balloon", "celebrating", "toasting", "graduation ceremony", "cake candles", "wedding ring", "bouquet"],
+      "addTags": ["celebration"]
+    },
+    {
+      "whenAny": ["soccer ball", "stadium", "sports match", "playing soccer", "basketball", "tennis racket", "race event", "playing basketball", "playing tennis", "playing volleyball", "working out", "yoga", "sports field", "gym", "swimming pool", "tennis court", "basketball court", "skiing", "snowboarding", "swimming", "sports jersey", "trophy"],
+      "addTags": ["sports"]
+    },
+    {
+      "whenAny": ["dog", "cat", "horse", "bird", "duck", "swan", "cow", "sheep", "goat", "zoo", "playing with pets", "pet leash"],
+      "addTags": ["animals"]
+    },
+    {
+      "whenAny": ["office", "meeting", "presenting", "coworking space", "working on laptop", "conference room", "studying", "classroom", "library"],
+      "addTags": ["work"]
+    },
+    {
+      "whenAny": ["person", "group of people", "crowd", "group photo", "selfie", "baby", "child", "man", "woman", "portrait"],
+      "addTags": ["people"]
+    },
+    {
+      "whenAny": ["airport", "train station", "sightseeing", "traveling", "passport", "hotel", "boat trip", "visiting a monument", "flying", "riding a train"],
+      "addTags": ["travel"]
+    }
+  ],
+  "synonym_normalization": {
+    "automobile": "car",
+    "cell phone": "phone",
+    "mobile phone": "phone",
+    "portrait photo": "portrait",
+    "black and white photo": "black and white",
+    "motor vehicle": "car",
+    "canine": "dog",
+    "feline": "cat",
+    "beverage": "drink"
+  },
+  "conflict_resolution": {
+    "mutually_exclusive": [
+      ["indoor", "outdoor"],
+      ["daytime", "night"],
+      ["close-up", "wide shot"],
+      ["sunny", "rainy", "snowy", "foggy", "cloudy"]
+    ],
+    "resolution_strategy": "keep_max_score"
+  }
+}
