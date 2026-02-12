@@ -5,6 +5,7 @@ import com.labelingvector.clip.TextEmbeddings;
 import com.labelingvector.model.Cluster;
 import com.labelingvector.model.Photo;
 import com.labelingvector.service.*;
+import com.labelingvector.service.ClusterDescriptionService;
 import com.labelingvector.util.ExifUtils;
 import javafx.application.Platform;
 import javafx.collections.FXCollections;
@@ -70,6 +71,7 @@ public class MainController {
     private LabelingService labelingService;
     private ClusteringService clusteringService;
     private MetadataWriterService metadataWriter;
+    private ClusterDescriptionService clusterDescriber;
     private ObservableList<Cluster> clusters;
     private List<Photo> photos;
     private boolean modelInitialized = false;
@@ -88,6 +90,7 @@ public class MainController {
         
         clusteringService = new ClusteringService();
         metadataWriter = new MetadataWriterService();
+        clusterDescriber = new ClusterDescriptionService();
         
         setupClusterSpinners();
         setupThresholdSliders();
@@ -341,6 +344,10 @@ public class MainController {
                     }
                 }
                 
+                // Generate LLM description and label for the cluster
+                Platform.runLater(() -> statusLabel.setText("Generating cluster description via LLM..."));
+                clusterDescriber.describeCluster(cluster);
+                
                 return null;
             }
         };
@@ -348,8 +355,11 @@ public class MainController {
         task.setOnSucceeded(e -> {
             progressBar.setVisible(false);
             runButton.setDisable(false);
-            statusLabel.setText(String.format("Cluster %d tagged: %d photos processed", 
-                cluster.getId(), cluster.getProcessedCount()));
+            String descInfo = cluster.getLabel() != null 
+                ? String.format(" | \"%s\" - %s", cluster.getLabel(), cluster.getDescription())
+                : "";
+            statusLabel.setText(String.format("Cluster %d tagged: %d photos processed%s", 
+                cluster.getId(), cluster.getProcessedCount(), descInfo));
             clusterListView.refresh();
             refreshPhotoTiles();
             

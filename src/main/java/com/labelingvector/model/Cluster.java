@@ -14,6 +14,8 @@ public class Cluster {
     private LocalDateTime startTime;
     private LocalDateTime endTime;
     private boolean tagged;
+    private String description;
+    private String label;
     
     public Cluster(int id) {
         this.id = id;
@@ -64,6 +66,22 @@ public class Cluster {
     
     public void setTagged(boolean tagged) {
         this.tagged = tagged;
+    }
+    
+    public String getDescription() {
+        return description;
+    }
+    
+    public void setDescription(String description) {
+        this.description = description;
+    }
+    
+    public String getLabel() {
+        return label;
+    }
+    
+    public void setLabel(String label) {
+        this.label = label;
     }
     
     public int getProcessedCount() {

@@ -25,6 +25,7 @@ public class ClusterListCell extends ListCell<Cluster> {
     private final Label titleLabel;
     private final Label detailsLabel;
     private final Label countLabel;
+    private final Label descriptionLabel;
     
     public ClusterListCell() {
         container = new HBox(10);
@@ -41,10 +42,15 @@ public class ClusterListCell extends ListCell<Cluster> {
         detailsLabel = new Label();
         detailsLabel.setStyle("-fx-text-fill: #666666; -fx-font-size: 12px;");
         
+        descriptionLabel = new Label();
+        descriptionLabel.setStyle("-fx-text-fill: #336699; -fx-font-size: 11px; -fx-font-style: italic;");
+        descriptionLabel.setWrapText(true);
+        descriptionLabel.setMaxWidth(250);
+        
         countLabel = new Label();
         countLabel.setStyle("-fx-font-size: 12px;");
         
-        textContainer.getChildren().addAll(titleLabel, detailsLabel);
+        textContainer.getChildren().addAll(titleLabel, detailsLabel, descriptionLabel);
         container.getChildren().addAll(statusIndicator, textContainer, countLabel);
     }
     
@@ -58,10 +64,23 @@ public class ClusterListCell extends ListCell<Cluster> {
             return;
         }
         
-        titleLabel.setText("Cluster " + cluster.getId());
+        if (cluster.getLabel() != null && !cluster.getLabel().isEmpty()) {
+            titleLabel.setText(cluster.getLabel());
+        } else {
+            titleLabel.setText("Cluster " + cluster.getId());
+        }
         
         String timeRange = formatTimeRange(cluster);
         detailsLabel.setText(timeRange);
+        
+        if (cluster.getDescription() != null && !cluster.getDescription().isEmpty()) {
+            descriptionLabel.setText(cluster.getDescription());
+            descriptionLabel.setVisible(true);
+            descriptionLabel.setManaged(true);
+        } else {
+            descriptionLabel.setVisible(false);
+            descriptionLabel.setManaged(false);
+        }
         
         int total = cluster.getPhotoCount();
         int processed = cluster.getProcessedCount();
