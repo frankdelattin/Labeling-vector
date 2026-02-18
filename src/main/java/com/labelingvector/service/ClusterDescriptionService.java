@@ -18,11 +18,16 @@ import java.util.*;
 import java.util.stream.Collectors;
 
 /**
- * Generates cluster descriptions and labels using a local Ollama LLM.
- * Collects all tags from individual photos in a cluster, builds a structured prompt,
- * and asks the LLM to produce:
- *   1. A 20-word-max description answering "What am I doing here? What event is captured?"
- *   2. A 3-word-max label for the photo album.
+ * Generates cluster descriptions using a local Ollama LLM.
+ * 
+ * The cluster TITLE is always the #1 scored event type (no LLM choice).
+ * The LLM only generates a 20-word description based on:
+ *   - The top 3 event type scores
+ *   - Dominant activities (any frequency)
+ *   - Dominant top-level tags (any frequency)
+ *   - Dominant objects (only those in >=60% of photos)
+ *   - Scene context
+ *   - Properties are EXCLUDED from the prompt entirely
  */
 public class ClusterDescriptionService {
 
@@ -31,129 +36,161 @@ public class ClusterDescriptionService {
     private static final String OLLAMA_URL = "http://localhost:11434/api/generate";
     private static final String DEFAULT_MODEL = "phi3:latest";
     private static final int TIMEOUT_MS = 60_000;
+    private static final double OBJECT_PROMPT_THRESHOLD = 0.60; // only show objects in >=60% of photos
 
     private String model = DEFAULT_MODEL;
+    private final EventTypeScorer eventTypeScorer;
 
     public ClusterDescriptionService() {
+        this.eventTypeScorer = new EventTypeScorer();
     }
 
     public ClusterDescriptionService(String model) {
         this.model = model;
+        this.eventTypeScorer = new EventTypeScorer();
     }
 
     public void setModel(String model) {
         this.model = model;
     }
 
+    public EventTypeScorer getEventTypeScorer() {
+        return eventTypeScorer;
+    }
+
     /**
-     * Generate a description and label for a cluster by collecting all photo tags
-     * and sending them to the Ollama LLM.
+     * Generate a description for a cluster. Title = always #1 scored event type.
+     * Returns the LLM processing time in milliseconds for the timing report.
      */
-    public void describeCluster(Cluster cluster) {
+    public long describeCluster(Cluster cluster) {
         logger.info("Generating LLM description for cluster {} ({} photos)", cluster.getId(), cluster.getPhotoCount());
         long start = System.currentTimeMillis();
 
-        String prompt = buildPrompt(cluster);
+        // Compute category-weighted normalized tag weights
+        EventTypeScorer.WeightResult wr = eventTypeScorer.computeNormalizedWeights(cluster);
+        Map<String, Double> eventScores = eventTypeScorer.scoreEventTypes(wr.weightedTags);
+        Map<String, Double> topScores = eventTypeScorer.topEventTypes(eventScores, 5);
+
+        cluster.setNormalizedTagWeights(wr.weightedTags);
+        cluster.setEventTypeScores(eventScores);
+
+        // Title = ALWAYS the #1 scored event type
+        String title = "Unknown";
+        if (!topScores.isEmpty()) {
+            title = topScores.keySet().iterator().next();
+        }
+        cluster.setLabel(title);
+
+        logger.info("Cluster {} title='{}', top scores: {}", cluster.getId(), title, topScores);
+
+        // Build prompt for description only (LLM does NOT pick the title)
+        Map<String, Double> top3Scores = eventTypeScorer.topEventTypes(eventScores, 3);
+        String prompt = buildPrompt(cluster, wr, top3Scores);
         logger.debug("Prompt length: {} chars", prompt.length());
 
         try {
             String response = callOllama(prompt);
             logger.debug("Raw LLM response: {}", response);
 
-            parseResponse(response, cluster);
+            String description = parseDescription(response);
+            cluster.setDescription(description);
 
-            logger.info("Cluster {} described in {}ms: label='{}', description='{}'",
-                cluster.getId(), System.currentTimeMillis() - start,
-                cluster.getLabel(), cluster.getDescription());
+            long elapsed = System.currentTimeMillis() - start;
+            logger.info("Cluster {} described in {}ms: title='{}', description='{}'",
+                cluster.getId(), elapsed, cluster.getLabel(), cluster.getDescription());
+            return elapsed;
         } catch (Exception e) {
             logger.error("Failed to generate cluster description: {}", e.getMessage(), e);
             cluster.setDescription("Description unavailable");
-            cluster.setLabel("Unknown");
+            return System.currentTimeMillis() - start;
         }
     }
 
     /**
-     * Build a structured prompt from all photo tags in the cluster.
+     * Build a focused prompt for description generation.
+     * Shows top-3 event scores, dominant activities, dominant tags, dominant objects (>=60%),
+     * and scene context. Properties are excluded entirely.
      */
-    String buildPrompt(Cluster cluster) {
+    String buildPrompt(Cluster cluster, EventTypeScorer.WeightResult wr,
+                       Map<String, Double> top3EventScores) {
         StringBuilder sb = new StringBuilder();
+        int pc = wr.photoCount;
 
-        // Collect aggregated tag data across all photos
-        Map<String, Integer> tagCounts = new LinkedHashMap<>();
-        Map<String, Integer> sceneCounts = new LinkedHashMap<>();
-        Map<String, Integer> objectCounts = new LinkedHashMap<>();
-        Map<String, Integer> activityCounts = new LinkedHashMap<>();
-        Map<String, Integer> propertyCounts = new LinkedHashMap<>();
-
-        int processedCount = 0;
-        for (Photo photo : cluster.getPhotos()) {
-            if (photo.getMetadata() == null) continue;
-            processedCount++;
-            countLabels(photo.getMetadata().getTopTags(), tagCounts);
-            countLabels(photo.getMetadata().getScenes(), sceneCounts);
-            countLabels(photo.getMetadata().getObjects(), objectCounts);
-            countLabels(photo.getMetadata().getActivities(), activityCounts);
-            countLabels(photo.getMetadata().getProperties(), propertyCounts);
-        }
-
-        // Build the prompt
-        sb.append("I have a cluster of ").append(processedCount).append(" personal photos taken ");
-
-        // Add time context
+        // Context
+        sb.append("I have a cluster of ").append(pc).append(" personal photos");
         if (cluster.getStartTime() != null && cluster.getEndTime() != null) {
             DateTimeFormatter fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
-            sb.append("from ").append(cluster.getStartTime().format(fmt));
+            sb.append(" taken from ").append(cluster.getStartTime().format(fmt));
             sb.append(" to ").append(cluster.getEndTime().format(fmt));
         }
         sb.append(".\n\n");
 
-        sb.append("Here are the AI-detected tags across all photos in this cluster:\n\n");
+        // Event type (already decided)
+        sb.append("This cluster is categorized as: \"").append(cluster.getLabel()).append("\"\n");
+        if (top3EventScores.size() > 1) {
+            sb.append("Also relevant:");
+            int i = 0;
+            for (Map.Entry<String, Double> entry : top3EventScores.entrySet()) {
+                if (i == 0) { i++; continue; } // skip #1, already shown
+                sb.append(String.format(" \"%s\" (%.1f)", entry.getKey(), entry.getValue()));
+                if (i < top3EventScores.size() - 1) sb.append(",");
+                i++;
+            }
+            sb.append("\n");
+        }
+        sb.append("\n");
 
-        appendGroup(sb, "Top-level categories", tagCounts);
-        appendGroup(sb, "Scenes/locations", sceneCounts);
-        appendGroup(sb, "Objects detected", objectCounts);
-        appendGroup(sb, "Activities", activityCounts);
-        appendGroup(sb, "Photo properties", propertyCounts);
+        // Dominant activities (all, sorted by frequency)
+        Map<String, Double> domActivities = eventTypeScorer.getDominantTags(wr.activityCounts, pc, 0.15);
+        if (!domActivities.isEmpty()) {
+            sb.append("Activities detected: ");
+            sb.append(domActivities.entrySet().stream()
+                .map(e -> String.format("%s (%.0f%%)", e.getKey(), e.getValue() * 100))
+                .collect(Collectors.joining(", ")));
+            sb.append("\n");
+        }
 
-        sb.append("\nThese are MY personal photos. Based on all these tags, answer TWO questions:\n\n");
-        sb.append("1. DESCRIPTION: What am I doing here? What is this group of photos documenting? ");
-        sb.append("What kind of event or moment is captured? Answer in 20 words or less.\n\n");
-        sb.append("2. LABEL: Create a short label of 3 words maximum that best describes this 'photo album'.\n\n");
+        // Dominant top-level tags
+        Map<String, Double> domTags = eventTypeScorer.getDominantTags(wr.tagCounts, pc, 0.20);
+        if (!domTags.isEmpty()) {
+            sb.append("Main themes: ");
+            sb.append(domTags.entrySet().stream()
+                .map(e -> String.format("%s (%.0f%%)", e.getKey(), e.getValue() * 100))
+                .collect(Collectors.joining(", ")));
+            sb.append("\n");
+        }
 
-        sb.append("IMPORTANT RULES:\n");
-        sb.append("- Only use words like 'wedding', 'celebration', 'party', or 'feast' if the tags STRONGLY support it. ");
-        sb.append("For 'wedding', you need multiple occurrences of tags like bride, groom, wedding dress, ceremony, veil, bouquet. ");
-        sb.append("For 'party' or 'celebration', you need multiple tags like party, feast, cake, balloons, dancing, cheering. ");
-        sb.append("If the evidence is weak or ambiguous, use a more neutral description like 'gathering', 'social event', or 'outing'.\n");
-        sb.append("- Be specific and grounded: only describe what the tags actually show.\n\n");
+        // Dominant objects (>=60% only)
+        Map<String, Double> domObjects = eventTypeScorer.getDominantTags(wr.objectCounts, pc, OBJECT_PROMPT_THRESHOLD);
+        if (!domObjects.isEmpty()) {
+            sb.append("Key objects (in 60%+ of photos): ");
+            sb.append(domObjects.entrySet().stream()
+                .map(e -> String.format("%s (%.0f%%)", e.getKey(), e.getValue() * 100))
+                .collect(Collectors.joining(", ")));
+            sb.append("\n");
+        }
 
-        sb.append("Respond EXACTLY in this format (no extra text):\n");
+        // Scene context (top scenes)
+        Map<String, Double> domScenes = eventTypeScorer.getDominantTags(wr.sceneCounts, pc, 0.20);
+        if (!domScenes.isEmpty()) {
+            sb.append("Locations/scenes: ");
+            sb.append(domScenes.entrySet().stream()
+                .limit(10)
+                .map(e -> String.format("%s (%.0f%%)", e.getKey(), e.getValue() * 100))
+                .collect(Collectors.joining(", ")));
+            sb.append("\n");
+        }
+
+        // Properties are EXCLUDED — not shown to LLM
+
+        sb.append("\nThese are MY personal photos. Write a description of 20 words or less.\n");
+        sb.append("Answer: What am I doing here? What event or activity is captured?\n");
+        sb.append("Use the dominant activities and objects to make the description specific.\n");
+        sb.append("Do NOT repeat the event type name. Be concrete and personal.\n\n");
+        sb.append("Respond EXACTLY in this format (nothing else):\n");
         sb.append("DESCRIPTION: <your 20-word-max description>\n");
-        sb.append("LABEL: <your 3-word-max label>\n");
 
         return sb.toString();
-    }
-
-    private void countLabels(List<LabelHit> hits, Map<String, Integer> counts) {
-        for (LabelHit hit : hits) {
-            counts.merge(hit.getLabel(), 1, Integer::sum);
-        }
-    }
-
-    private void appendGroup(StringBuilder sb, String groupName, Map<String, Integer> counts) {
-        if (counts.isEmpty()) return;
-
-        // Sort by frequency descending, take top 20
-        List<Map.Entry<String, Integer>> sorted = counts.entrySet().stream()
-            .sorted(Map.Entry.<String, Integer>comparingByValue().reversed())
-            .limit(20)
-            .collect(Collectors.toList());
-
-        sb.append("- ").append(groupName).append(": ");
-        sb.append(sorted.stream()
-            .map(e -> e.getKey() + " (" + e.getValue() + "x)")
-            .collect(Collectors.joining(", ")));
-        sb.append("\n");
     }
 
     /**
@@ -206,55 +243,44 @@ public class ClusterDescriptionService {
     }
 
     /**
-     * Parse the LLM response to extract DESCRIPTION and LABEL.
+     * Parse the LLM response to extract the DESCRIPTION only.
+     * Title is already set from the #1 event type score.
      */
-    void parseResponse(String response, Cluster cluster) {
+    String parseDescription(String response) {
         String description = null;
-        String label = null;
 
         for (String line : response.split("\n")) {
             line = line.trim();
             if (line.toUpperCase().startsWith("DESCRIPTION:")) {
                 description = line.substring("DESCRIPTION:".length()).trim();
-            } else if (line.toUpperCase().startsWith("LABEL:")) {
-                label = line.substring("LABEL:".length()).trim();
+                break;
             }
         }
 
-        // Fallback: if format wasn't followed, use the whole response
+        // Fallback: if format wasn't followed, use the first non-empty line
         if (description == null && !response.isEmpty()) {
-            // Try to split on newlines and use first meaningful line
-            String[] lines = response.split("\n");
-            for (String line : lines) {
+            for (String line : response.split("\n")) {
                 line = line.trim();
-                if (!line.isEmpty() && line.length() > 3) {
+                if (!line.isEmpty() && line.length() > 3
+                    && !line.toUpperCase().startsWith("TITLE:")
+                    && !line.toUpperCase().startsWith("LABEL:")) {
                     description = line;
                     break;
                 }
             }
         }
 
-        if (label == null) {
-            // Generate a simple label from the description
-            if (description != null) {
-                String[] words = description.split("\\s+");
-                label = Arrays.stream(words).limit(3).collect(Collectors.joining(" "));
-            } else {
-                label = "Unknown";
-            }
-        }
-
-        // Enforce limits
+        // Enforce description length
         if (description != null && description.split("\\s+").length > 25) {
             String[] words = description.split("\\s+");
             description = Arrays.stream(words).limit(20).collect(Collectors.joining(" ")) + "...";
         }
-        if (label.split("\\s+").length > 3) {
-            String[] words = label.split("\\s+");
-            label = Arrays.stream(words).limit(3).collect(Collectors.joining(" "));
+
+        if (description == null || description.isEmpty()) {
+            description = "No description available";
+            logger.warn("LLM did not return a valid description");
         }
 
-        cluster.setDescription(description != null ? description : "No description available");
-        cluster.setLabel(label);
+        return description;
     }
 }

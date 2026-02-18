@@ -4,6 +4,7 @@ import com.labelingvector.model.Cluster;
 import javafx.geometry.Insets;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
+import javafx.scene.control.Tooltip;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
@@ -26,6 +27,7 @@ public class ClusterListCell extends ListCell<Cluster> {
     private final Label detailsLabel;
     private final Label countLabel;
     private final Label descriptionLabel;
+    private final Label timingLabel;
     
     public ClusterListCell() {
         container = new HBox(10);
@@ -47,10 +49,15 @@ public class ClusterListCell extends ListCell<Cluster> {
         descriptionLabel.setWrapText(true);
         descriptionLabel.setMaxWidth(250);
         
+        timingLabel = new Label();
+        timingLabel.setStyle("-fx-text-fill: #999999; -fx-font-size: 10px; -fx-font-family: monospace;");
+        timingLabel.setWrapText(true);
+        timingLabel.setMaxWidth(250);
+        
         countLabel = new Label();
         countLabel.setStyle("-fx-font-size: 12px;");
         
-        textContainer.getChildren().addAll(titleLabel, detailsLabel, descriptionLabel);
+        textContainer.getChildren().addAll(titleLabel, detailsLabel, descriptionLabel, timingLabel);
         container.getChildren().addAll(statusIndicator, textContainer, countLabel);
     }
     
@@ -82,6 +89,25 @@ public class ClusterListCell extends ListCell<Cluster> {
             descriptionLabel.setManaged(false);
         }
         
+        if (cluster.getProcessingReport() != null) {
+            timingLabel.setVisible(true);
+            timingLabel.setManaged(true);
+            // Show compact one-line summary
+            String report = cluster.getProcessingReport();
+            String compact = extractTimingSummary(report);
+            timingLabel.setText(compact);
+            // Full report on hover
+            Tooltip tip = new Tooltip(report);
+            tip.setStyle("-fx-font-family: monospace; -fx-font-size: 11px;");
+            tip.setWrapText(true);
+            tip.setMaxWidth(400);
+            Tooltip.install(container, tip);
+        } else {
+            timingLabel.setVisible(false);
+            timingLabel.setManaged(false);
+            Tooltip.uninstall(container, null);
+        }
+        
         int total = cluster.getPhotoCount();
         int processed = cluster.getProcessedCount();
         countLabel.setText(String.format("%d photos", total));
@@ -97,6 +123,32 @@ public class ClusterListCell extends ListCell<Cluster> {
         }
         
         setGraphic(container);
+    }
+    
+    private String extractTimingSummary(String report) {
+        // Extract key timing numbers and top event score for a compact display
+        try {
+            String tagLine = "", llmLine = "", totalLine = "", topScore = "";
+            for (String line : report.split("\n")) {
+                if (line.startsWith("Tag extraction:")) tagLine = line.trim();
+                else if (line.startsWith("LLM")) llmLine = line.trim();
+                else if (line.startsWith("Total:")) totalLine = line.trim();
+                else if (line.trim().startsWith("1.") && topScore.isEmpty()) topScore = line.trim();
+            }
+            StringBuilder sb = new StringBuilder();
+            if (!tagLine.isEmpty()) {
+                sb.append("Tags: ").append(tagLine.replaceAll(".*?(\\d[\\d,]*ms).*\\|\\s*(\\d[\\d,]*ms).*", "$1 ($2/ph)"));
+            }
+            if (!llmLine.isEmpty()) {
+                sb.append(" | LLM: ").append(llmLine.replaceAll(".*?(\\d[\\d,]*ms).*", "$1"));
+            }
+            if (!totalLine.isEmpty()) {
+                sb.append(" | ").append(totalLine.replaceAll(".*?(\\d+\\.\\d+s).*", "Total: $1"));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return "Report available (hover)";
+        }
     }
     
     private String formatTimeRange(Cluster cluster) {

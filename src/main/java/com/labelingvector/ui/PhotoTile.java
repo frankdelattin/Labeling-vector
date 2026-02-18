@@ -17,6 +17,7 @@ import org.slf4j.LoggerFactory;
 
 import javafx.embed.swing.SwingFXUtils;
 import java.awt.image.BufferedImage;
+import java.nio.file.Path;
 import java.util.List;
 
 /**
@@ -33,9 +34,15 @@ public class PhotoTile extends VBox {
     private final ImageView imageView;
     private final Label fileNameLabel;
     private final VBox tagContainer;
+    private Path cachedThumbnailPath;
 
     public PhotoTile(Photo photo) {
+        this(photo, null);
+    }
+
+    public PhotoTile(Photo photo, Path cachedThumbnailPath) {
         this.photo = photo;
+        this.cachedThumbnailPath = cachedThumbnailPath;
 
         setAlignment(Pos.TOP_CENTER);
         setSpacing(4);
@@ -70,6 +77,14 @@ public class PhotoTile extends VBox {
 
     private void loadThumbnail() {
         try {
+            // Try cached thumbnail first (instant JPEG load, no HEIC conversion)
+            if (cachedThumbnailPath != null && cachedThumbnailPath.toFile().exists()) {
+                String uri = cachedThumbnailPath.toUri().toString();
+                Image image = new Image(uri, THUMBNAIL_SIZE, THUMBNAIL_SIZE, true, true, true);
+                imageView.setImage(image);
+                return;
+            }
+
             String name = photo.getFileName().toLowerCase();
             if (name.endsWith(".heic") || name.endsWith(".heif")) {
                 loadHeicThumbnail();
@@ -86,8 +101,9 @@ public class PhotoTile extends VBox {
     
     private void loadHeicThumbnail() {
         try {
-            BufferedImage awtImage = ImageUtils.loadImage(photo.getFilePath());
+            BufferedImage awtImage = ImageUtils.loadThumbnail(photo.getFilePath(), (int) THUMBNAIL_SIZE);
             Image fxImage = SwingFXUtils.toFXImage(awtImage, null);
+            awtImage.flush();
             imageView.setImage(fxImage);
         } catch (Exception e) {
             logger.warn("Failed to load HEIC thumbnail for '{}': {}", photo.getFileName(), e.getMessage());
@@ -136,6 +152,13 @@ public class PhotoTile extends VBox {
         }
 
         tagContainer.getChildren().add(chipPane);
+    }
+
+    /**
+     * Release the image held by this tile to free memory.
+     */
+    public void releaseImage() {
+        imageView.setImage(null);
     }
 
     public Photo getPhoto() {

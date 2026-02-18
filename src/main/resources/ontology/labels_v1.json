@@ -2,8 +2,8 @@
   "version": "v1",
   "groups": {
     "top_tags": {
-      "labels": ["nature", "culture", "city", "sports", "food", "celebration", "travel", "people", "work", "animals"],
-      "threshold": 0.23,
+      "labels": ["nature", "culture", "city", "sports", "food", "celebration", "travel", "people", "work", "animals", "music", "family", "home", "gaming", "fashion", "adventure", "dining"],
+      "threshold": 0.25,
       "top_k": 5
     },
     "scenes": {
@@ -30,7 +30,13 @@
         "festival grounds", "fair", "amusement park",
         "road", "highway", "parking lot",
         "harbor", "marina", "boat dock",
-        "mountain cabin", "village", "town square"
+        "mountain cabin", "village", "town square",
+        "nightclub", "dance floor", "nursery", "campus",
+        "race track", "go-kart track", "lecture hall",
+        "cruise ship deck", "port", "pier",
+        "runway", "exhibition hall", "fashion show venue",
+        "gaming room", "esports arena",
+        "school", "playground"
       ],
       "threshold": 0.24,
       "top_k": 5
@@ -79,9 +85,24 @@
         "bouquet",
         "graduation cap",
         "sports jersey",
-        "trophy"
+        "trophy",
+        "wedding dress", "bride", "groom", "engagement ring",
+        "party decorations", "confetti", "streamer",
+        "diploma", "academic gown",
+        "surfboard", "swimsuit",
+        "cable car", "chairlift",
+        "cruise ship", "ferry", "sailboat",
+        "mask", "costume", "float",
+        "controller", "gaming setup", "video game",
+        "sports car", "race car",
+        "badge", "name tag", "podium", "lanyard",
+        "tools", "drill", "hammer", "paint roller",
+        "furniture", "curtain",
+        "notebook", "whiteboard",
+        "neon lights", "disco ball",
+        "dj equipment"
       ],
-      "threshold": 0.24,
+      "threshold": 0.27,
       "top_k": 12
     },
     "activities": {
@@ -91,7 +112,7 @@
         "working out", "yoga",
         "dancing", "singing", "playing music", "performing on stage",
         "eating", "drinking", "cooking", "baking", "having dinner", "having lunch", "having breakfast",
-        "shopping", "sightseeing", "taking photos", "traveling",
+        "shopping", "sightseeing", "traveling", "dining out", "barbecue", "exploring",
         "camping", "picnic",
         "studying", "reading", "working on laptop", "meeting", "presenting",
         "driving", "riding a bike", "riding a train", "flying",
@@ -103,9 +124,19 @@
         "museum visit", "art exhibition",
         "going to the beach", "boat trip",
         "visiting a city", "visiting a monument",
-        "playing with pets"
+        "playing with pets",
+        "surfing", "sunbathing", "sailing",
+        "baby shower", "gender reveal", "family gathering",
+        "school play", "school sports",
+        "car show", "racing", "motorsport",
+        "fashion show", "modeling",
+        "gaming", "esports",
+        "carnival", "masquerade",
+        "renovating", "diy", "decorating",
+        "relaxing", "photography",
+        "performance", "drama"
       ],
-      "threshold": 0.23,
+      "threshold": 0.26,
       "top_k": 5
     },
     "properties": {
@@ -123,9 +154,12 @@
         "colorful", "monochrome", "black and white",
         "text visible", "signage",
         "artistic", "documentary",
-        "front view", "aerial view"
+        "front view", "aerial view",
+        "cold weather", "warm weather",
+        "festive", "elegant", "vintage",
+        "neon", "smoky"
       ],
-      "threshold": 0.22,
+      "threshold": 0.24,
       "top_k": 8
     }
   }

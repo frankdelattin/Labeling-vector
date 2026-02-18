@@ -25,8 +25,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.ArrayList;
-import java.util.List;
+import java.util.*;
 import java.util.stream.Collectors;
 
 /**
@@ -73,10 +72,14 @@ public class MainController {
     private ClusteringService clusteringService;
     private MetadataWriterService metadataWriter;
     private ClusterDescriptionService clusterDescriber;
+    private ClusterCacheService clusterCacheService;
+    private ThumbnailCacheService thumbnailCacheService;
     private ObservableList<Cluster> clusters;
     private List<Photo> photos;
+    private Path currentPhotoFolder;
     private boolean modelInitialized = false;
     private boolean sequenceRunning = false;
+    private boolean loadedFromCache = false;
     private List<PhotoTile> currentTiles = new ArrayList<>();
     
     @FXML
@@ -93,6 +96,8 @@ public class MainController {
         clusteringService = new ClusteringService();
         metadataWriter = new MetadataWriterService();
         clusterDescriber = new ClusterDescriptionService();
+        clusterCacheService = new ClusterCacheService();
+        thumbnailCacheService = new ThumbnailCacheService(clusterCacheService);
         
         setupClusterSpinners();
         setupThresholdSliders();
@@ -126,11 +131,11 @@ public class MainController {
     }
     
     private void setupThresholdSliders() {
-        setupSlider(tagsThresholdSlider, tagsThresholdLabel, 0.23);
+        setupSlider(tagsThresholdSlider, tagsThresholdLabel, 0.25);
         setupSlider(scenesThresholdSlider, scenesThresholdLabel, 0.24);
-        setupSlider(objectsThresholdSlider, objectsThresholdLabel, 0.24);
-        setupSlider(activitiesThresholdSlider, activitiesThresholdLabel, 0.23);
-        setupSlider(propertiesThresholdSlider, propertiesThresholdLabel, 0.22);
+        setupSlider(objectsThresholdSlider, objectsThresholdLabel, 0.27);
+        setupSlider(activitiesThresholdSlider, activitiesThresholdLabel, 0.26);
+        setupSlider(propertiesThresholdSlider, propertiesThresholdLabel, 0.24);
     }
     
     private void setupSlider(Slider slider, Label label, double defaultValue) {
@@ -172,10 +177,94 @@ public class MainController {
             return;
         }
         
-        loadPhotosAsync(path);
+        currentPhotoFolder = path;
+        
+        // Check for cached cluster data
+        if (clusterCacheService.hasCachedClusters(path)) {
+            logger.info("Found cached cluster data for: {}", path);
+            Alert choice = new Alert(Alert.AlertType.CONFIRMATION);
+            choice.setTitle("Cached Data Found");
+            choice.setHeaderText("Previously processed cluster data found.");
+            choice.setContentText("Load from cache (instant) or reprocess all photos?");
+            
+            ButtonType loadCache = new ButtonType("Load Cache");
+            ButtonType reprocess = new ButtonType("Reprocess");
+            ButtonType cancel = new ButtonType("Cancel", ButtonBar.ButtonData.CANCEL_CLOSE);
+            choice.getButtonTypes().setAll(loadCache, reprocess, cancel);
+            
+            choice.showAndWait().ifPresent(response -> {
+                if (response == loadCache) {
+                    loadFromCacheAsync(path);
+                } else if (response == reprocess) {
+                    loadPhotosAsync(path);
+                }
+            });
+        } else {
+            loadPhotosAsync(path);
+        }
+    }
+    
+    /**
+     * Load clusters from the JSON cache. Skips CLIP model initialization since
+     * all tag data is already available. Thumbnails load from cache too.
+     */
+    private void loadFromCacheAsync(Path folderPath) {
+        statusLabel.setText("Loading from cache...");
+        progressBar.setVisible(true);
+        progressBar.setProgress(-1);
+        
+        Task<List<Cluster>> task = new Task<>() {
+            @Override
+            protected List<Cluster> call() throws Exception {
+                return clusterCacheService.loadClusters(folderPath);
+            }
+        };
+        
+        task.setOnSucceeded(e -> {
+            List<Cluster> cachedClusters = task.getValue();
+            if (cachedClusters.isEmpty()) {
+                progressBar.setVisible(false);
+                statusLabel.setText("Cache was empty or invalid. Loading photos normally...");
+                loadPhotosAsync(folderPath);
+                return;
+            }
+            
+            loadedFromCache = true;
+            
+            // Collect all photos from cached clusters
+            photos = cachedClusters.stream()
+                .flatMap(c -> c.getPhotos().stream())
+                .collect(Collectors.toList());
+            
+            clusters.clear();
+            clusters.addAll(cachedClusters);
+            
+            progressBar.setVisible(false);
+            int totalPhotos = photos.size();
+            int taggedPhotos = (int) photos.stream().filter(Photo::isProcessed).count();
+            statusLabel.setText(String.format("Loaded %d clusters (%d photos, %d tagged) from cache",
+                cachedClusters.size(), totalPhotos, taggedPhotos));
+            
+            runButton.setDisable(false);
+            // Don't require model init for browsing cached data
+            // But enable sequence button only after model init (for reprocessing)
+            
+            logger.info("Loaded {} clusters from cache ({} photos, {} tagged)",
+                cachedClusters.size(), totalPhotos, taggedPhotos);
+        });
+        
+        task.setOnFailed(e -> {
+            progressBar.setVisible(false);
+            logger.error("Failed to load from cache", task.getException());
+            statusLabel.setText("Cache load failed. Loading photos normally...");
+            loadPhotosAsync(folderPath);
+        });
+        
+        new Thread(task).start();
     }
     
     private void loadPhotosAsync(Path folderPath) {
+        loadedFromCache = false;
         statusLabel.setText("Loading photos...");
         progressBar.setVisible(true);
         progressBar.setProgress(-1);
@@ -306,8 +395,11 @@ public class MainController {
             sequenceRunning = false;
             runButton.setDisable(false);
             runSequenceButton.setDisable(false);
-            statusLabel.setText(String.format("Sequence complete: %d clusters processed", clusters.size()));
+            statusLabel.setText(String.format("Sequence complete: %d clusters processed. Saving cache...", clusters.size()));
             logger.info("Sequence run complete: {} clusters", clusters.size());
+            
+            // Save cache + generate thumbnails in background
+            saveCacheAndThumbnailsAsync();
             return;
         }
         
@@ -324,6 +416,8 @@ public class MainController {
         Task<Void> task = new Task<>() {
             @Override
             protected Void call() throws Exception {
+                // --- Step 1: Tag extraction ---
+                long tagStart = System.currentTimeMillis();
                 labelingService.processCluster(cluster, processed -> {
                     Platform.runLater(() -> {
                         progressBar.setProgress((double) processed / total);
@@ -331,7 +425,11 @@ public class MainController {
                             index + 1, clusters.size(), cluster.getId(), processed, total));
                     });
                 });
+                long tagTimeMs = System.currentTimeMillis() - tagStart;
+                double avgTagMs = total > 0 ? (double) tagTimeMs / total : 0;
                 
+                // --- Step 2: Metadata writing ---
+                long writeStart = System.currentTimeMillis();
                 if (writeXmpCheckbox != null && writeXmpCheckbox.isSelected()) {
                     for (Photo photo : cluster.getPhotos()) {
                         if (photo.getMetadata() != null) {
@@ -339,7 +437,6 @@ public class MainController {
                         }
                     }
                 }
-                
                 if (writeJsonCheckbox != null && writeJsonCheckbox.isSelected()) {
                     for (Photo photo : cluster.getPhotos()) {
                         if (photo.getMetadata() != null) {
@@ -347,11 +444,43 @@ public class MainController {
                         }
                     }
                 }
+                long writeTimeMs = System.currentTimeMillis() - writeStart;
                 
+                // --- Step 3: LLM description + album title ---
                 Platform.runLater(() -> statusLabel.setText(
                     String.format("Sequence [%d/%d]: Generating description for cluster %d...",
                         index + 1, clusters.size(), cluster.getId())));
-                clusterDescriber.describeCluster(cluster);
+                long llmTimeMs = clusterDescriber.describeCluster(cluster);
+                
+                long totalTimeMs = tagTimeMs + writeTimeMs + llmTimeMs;
+                
+                // Build processing report
+                StringBuilder report = new StringBuilder();
+                report.append(String.format("=== Cluster %d Processing Report ===\n", cluster.getId()));
+                report.append(String.format("Photos: %d\n", total));
+                report.append(String.format("Tag extraction:  %,dms total | %,.0fms/photo avg\n", tagTimeMs, avgTagMs));
+                report.append(String.format("Metadata write:  %,dms\n", writeTimeMs));
+                report.append(String.format("LLM (desc+title): %,dms\n", llmTimeMs));
+                report.append(String.format("Total:           %,dms (%.1fs)\n", totalTimeMs, totalTimeMs / 1000.0));
+                report.append(String.format("Event type: %s\n", cluster.getLabel()));
+                report.append(String.format("Description: %s\n", cluster.getDescription()));
+                
+                // Append event type scores
+                java.util.Map<String, Double> scores = cluster.getEventTypeScores();
+                if (scores != null && !scores.isEmpty()) {
+                    report.append("Event Type Scores:\n");
+                    int rank = 0;
+                    for (java.util.Map.Entry<String, Double> entry : scores.entrySet()) {
+                        if (entry.getValue() <= 0.0) break;
+                        rank++;
+                        if (rank > 10) break;
+                        report.append(String.format("  %2d. %-30s %.3f\n", rank, entry.getKey(), entry.getValue()));
+                    }
+                }
+                
+                String reportStr = report.toString();
+                cluster.setProcessingReport(reportStr);
+                logger.info("\n{}", reportStr);
                 
                 return null;
             }
@@ -361,12 +490,19 @@ public class MainController {
             String descInfo = cluster.getLabel() != null
                 ? String.format(" → \"%s\"", cluster.getLabel())
                 : "";
-            logger.info("Sequence [{}/{}]: Cluster {} done{}",
-                index + 1, clusters.size(), cluster.getId(), descInfo);
+            
+            // Log memory usage for monitoring
+            Runtime rt = Runtime.getRuntime();
+            long usedMB = (rt.totalMemory() - rt.freeMemory()) / (1024 * 1024);
+            long maxMB = rt.maxMemory() / (1024 * 1024);
+            logger.info("Sequence [{}/{}]: Cluster {} done{} [heap: {}MB/{}MB]",
+                index + 1, clusters.size(), cluster.getId(), descInfo, usedMB, maxMB);
             statusLabel.setText(String.format("Sequence [%d/%d]: Cluster %d done%s",
                 index + 1, clusters.size(), cluster.getId(), descInfo));
             clusterListView.refresh();
-            refreshPhotoTiles();
+            
+            // Force GC between clusters to reclaim image memory
+            System.gc();
             
             // Move to next cluster
             runNextCluster(index + 1);
@@ -378,6 +514,56 @@ public class MainController {
                 index + 1, clusters.size(), cluster.getId()));
             // Continue to next cluster even on failure
             runNextCluster(index + 1);
+        });
+        
+        new Thread(task).start();
+    }
+    
+    /**
+     * Save cluster data to cache and generate thumbnails in background.
+     * Called after sequence completion or single cluster processing.
+     */
+    private void saveCacheAndThumbnailsAsync() {
+        if (currentPhotoFolder == null) {
+            logger.warn("Cannot save cache: no photo folder set");
+            return;
+        }
+        
+        final Path folder = currentPhotoFolder;
+        final List<Cluster> clusterSnapshot = new ArrayList<>(clusters);
+        
+        Task<Void> task = new Task<>() {
+            @Override
+            protected Void call() throws Exception {
+                // Step 1: Save cluster data
+                Map<String, Object> settings = new LinkedHashMap<>();
+                settings.put("timeGapHours", timeGapSpinner.getValue());
+                settings.put("geoDistanceKm", geoDistanceSpinner.getValue());
+                settings.put("minPhotos", minPhotosSpinner.getValue());
+                
+                clusterCacheService.saveClusters(folder, clusterSnapshot, settings);
+                
+                // Step 2: Generate thumbnails for all photos
+                Platform.runLater(() -> statusLabel.setText("Generating thumbnail cache..."));
+                List<Photo> allPhotos = clusterSnapshot.stream()
+                    .flatMap(c -> c.getPhotos().stream())
+                    .collect(Collectors.toList());
+                thumbnailCacheService.generateThumbnails(allPhotos, folder);
+                
+                return null;
+            }
+        };
+        
+        task.setOnSucceeded(e -> {
+            statusLabel.setText(String.format("Sequence complete: %d clusters processed and cached",
+                clusterSnapshot.size()));
+            logger.info("Cache saved and thumbnails generated for {} clusters", clusterSnapshot.size());
+        });
+        
+        task.setOnFailed(e -> {
+            logger.error("Failed to save cache/thumbnails", task.getException());
+            statusLabel.setText(String.format("Sequence complete: %d clusters (cache save failed)",
+                clusterSnapshot.size()));
         });
         
         new Thread(task).start();
@@ -478,6 +664,9 @@ public class MainController {
             photoGridCount.setText(String.format("%d photos (%d tagged)", 
                 cluster.getPhotoCount(), tagged));
             logger.info("Photo grid refreshed with tags for cluster {}", cluster.getId());
+            
+            // Save cache after single cluster processing
+            saveCacheAndThumbnailsAsync();
         });
         
         task.setOnFailed(e -> {
@@ -494,6 +683,10 @@ public class MainController {
      * Called when a cluster is selected in the list. Populates the photo grid.
      */
     private void onClusterSelected(Cluster cluster) {
+        // Release previous tile images to free memory
+        for (PhotoTile tile : currentTiles) {
+            tile.releaseImage();
+        }
         photoFlowPane.getChildren().clear();
         currentTiles.clear();
         
@@ -507,10 +700,22 @@ public class MainController {
         photoGridTitle.setText("Cluster " + cluster.getId());
         photoGridCount.setText(cluster.getPhotoCount() + " photos");
         
+        // During sequence run, skip thumbnail loading to save memory and time
+        if (sequenceRunning) {
+            statusLabel.setText(String.format("Sequence: cluster %d (%d photos) - thumbnails skipped",
+                cluster.getId(), cluster.getPhotoCount()));
+            return;
+        }
+        
         statusLabel.setText("Loading thumbnails for cluster " + cluster.getId() + "...");
         
         for (Photo photo : cluster.getPhotos()) {
-            PhotoTile tile = new PhotoTile(photo);
+            // Check for cached thumbnail (instant JPEG load vs slow HEIC conversion)
+            Path cachedThumb = null;
+            if (currentPhotoFolder != null) {
+                cachedThumb = thumbnailCacheService.getCachedThumbnail(photo, currentPhotoFolder);
+            }
+            PhotoTile tile = new PhotoTile(photo, cachedThumb);
             currentTiles.add(tile);
         }
         photoFlowPane.getChildren().setAll(currentTiles);

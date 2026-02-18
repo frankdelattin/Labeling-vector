@@ -126,6 +126,8 @@
                     <options>
                         <option>--add-reads</option>
                         <option>com.labelingvector=ALL-UNNAMED</option>
+                        <option>-Xmx6g</option>
+                        <option>-Xms1g</option>
                     </options>
                 </configuration>
             </plugin>

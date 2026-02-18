@@ -3,15 +3,15 @@
   "tag_mapping_rules": [
     {
       "whenAny": ["forest", "mountain", "lake", "beach", "waterfall", "trail", "campsite", "woods", "jungle", "rainforest", "valley", "river", "ocean", "sea", "coast", "cliff", "countryside", "meadow", "desert", "canyon", "snowy landscape", "hiking", "camping"],
-      "addTags": ["nature", "travel"]
+      "addTags": ["nature"]
     },
     {
       "whenAny": ["museum", "art gallery", "theater", "concert hall", "opera house", "historic site", "monument", "cathedral", "temple", "mosque", "synagogue", "church", "castle", "palace", "ruins", "museum visit", "art exhibition"],
-      "addTags": ["culture", "travel"]
+      "addTags": ["culture"]
     },
     {
       "whenAny": ["city street", "downtown", "skyline", "subway station", "bridge", "shopping mall", "city skyline", "urban", "street", "plaza", "market", "visiting a city"],
-      "addTags": ["city", "travel"]
+      "addTags": ["city"]
     },
     {
       "whenAny": ["pizza", "sushi", "cake", "coffee", "restaurant", "cafe", "menu", "cooking", "having dinner", "having lunch", "having breakfast", "eating", "drinking", "bakery", "kitchen", "dining room", "burger", "sandwich", "pasta", "salad", "steak", "bread", "croissant", "ice cream", "fruit", "baking"],
@@ -40,6 +40,34 @@
     {
       "whenAny": ["airport", "train station", "sightseeing", "traveling", "passport", "hotel", "boat trip", "visiting a monument", "flying", "riding a train"],
       "addTags": ["travel"]
+    },
+    {
+      "whenAny": ["concert", "concert hall", "festival", "performing on stage", "playing music", "singing", "guitar", "drum", "microphone", "stage", "dj", "dj equipment", "disco ball"],
+      "addTags": ["music"]
+    },
+    {
+      "whenAny": ["baby", "child", "stroller", "nursery", "baby shower", "gender reveal", "family gathering", "playground"],
+      "addTags": ["family"]
+    },
+    {
+      "whenAny": ["home interior", "living room", "bedroom", "bathroom", "kitchen", "balcony", "construction site", "tools", "furniture", "renovating", "diy", "decorating"],
+      "addTags": ["home"]
+    },
+    {
+      "whenAny": ["gaming", "esports", "video game", "gaming setup", "controller", "gaming room", "esports arena"],
+      "addTags": ["gaming"]
+    },
+    {
+      "whenAny": ["fashion show", "runway", "modeling", "exhibition hall", "fashion show venue", "dress", "suit"],
+      "addTags": ["fashion"]
+    },
+    {
+      "whenAny": ["cruise ship", "ferry", "sailboat", "harbor", "marina", "boat dock", "sailing", "boat trip", "cruise ship deck", "port", "pier"],
+      "addTags": ["travel"]
+    },
+    {
+      "whenAny": ["car show", "motorsport", "racing", "race track", "race car", "sports car", "go-kart track"],
+      "addTags": ["sports"]
     }
   ],
   "synonym_normalization": {
@@ -51,7 +79,8 @@
     "motor vehicle": "car",
     "canine": "dog",
     "feline": "cat",
-    "beverage": "drink"
+    "beverage": "drink",
+    "sailboat": "boat"
   },
   "conflict_resolution": {
     "mutually_exclusive": [

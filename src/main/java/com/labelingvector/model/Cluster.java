@@ -2,7 +2,9 @@ package com.labelingvector.model;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Represents a cluster of photos grouped by timestamp proximity.
@@ -16,6 +18,9 @@ public class Cluster {
     private boolean tagged;
     private String description;
     private String label;
+    private String processingReport;
+    private Map<String, Double> eventTypeScores = new LinkedHashMap<>();
+    private Map<String, Double> normalizedTagWeights = new LinkedHashMap<>();
     
     public Cluster(int id) {
         this.id = id;
@@ -82,6 +87,30 @@ public class Cluster {
     
     public void setLabel(String label) {
         this.label = label;
+    }
+    
+    public String getProcessingReport() {
+        return processingReport;
+    }
+    
+    public void setProcessingReport(String processingReport) {
+        this.processingReport = processingReport;
+    }
+    
+    public Map<String, Double> getEventTypeScores() {
+        return eventTypeScores;
+    }
+    
+    public void setEventTypeScores(Map<String, Double> eventTypeScores) {
+        this.eventTypeScores = eventTypeScores;
+    }
+    
+    public Map<String, Double> getNormalizedTagWeights() {
+        return normalizedTagWeights;
+    }
+    
+    public void setNormalizedTagWeights(Map<String, Double> normalizedTagWeights) {
+        this.normalizedTagWeights = normalizedTagWeights;
     }
     
     public int getProcessedCount() {

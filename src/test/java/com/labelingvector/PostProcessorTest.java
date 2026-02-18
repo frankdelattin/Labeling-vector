@@ -144,7 +144,8 @@ class PostProcessorTest {
         List<LabelHit> result = postProcessor.applyTagRules(existingTags, scenes, objects, activities, properties);
         
         assertTrue(result.stream().anyMatch(h -> h.getLabel().equals("nature")));
-        assertTrue(result.stream().anyMatch(h -> h.getLabel().equals("travel")));
+        // travel is no longer added by the nature rule (removed to reduce pollution)
+        assertFalse(result.stream().anyMatch(h -> h.getLabel().equals("travel")));
     }
     
     @Test

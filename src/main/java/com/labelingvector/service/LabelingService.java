@@ -42,11 +42,11 @@ public class LabelingService {
     }
     
     private void initializeDefaults() {
-        thresholds.put("top_tags", 0.23);
+        thresholds.put("top_tags", 0.25);
         thresholds.put("scenes", 0.24);
-        thresholds.put("objects", 0.24);
-        thresholds.put("activities", 0.23);
-        thresholds.put("properties", 0.22);
+        thresholds.put("objects", 0.27);
+        thresholds.put("activities", 0.26);
+        thresholds.put("properties", 0.24);
         
         topKs.put("top_tags", 5);
         topKs.put("scenes", 5);
@@ -84,78 +84,87 @@ public class LabelingService {
         BufferedImage image = ImageUtils.loadImage(photo.getFilePath());
         logger.debug("Image loaded: {}x{} pixels", image.getWidth(), image.getHeight());
         
-        BufferedImage centerCrop = ImageUtils.centerCrop(image, 0.8);
-        BufferedImage fitResize = ImageUtils.fitResize(image, 224);
-        logger.debug("Generated global views: centerCrop={}x{}, fitResize={}x{}",
-            centerCrop.getWidth(), centerCrop.getHeight(), fitResize.getWidth(), fitResize.getHeight());
-        
-        long embedStart = System.currentTimeMillis();
-        float[] e1 = clipModel.embedImage(centerCrop);
-        float[] e2 = clipModel.embedImage(fitResize);
-        float[] globalEmb = SimilarityScorer.averageAndNormalize(e1, e2);
-        logger.debug("Global embedding computed in {}ms (dim={})", System.currentTimeMillis() - embedStart, globalEmb.length);
-        
-        List<LabelHit> tags = new ArrayList<>();
-        List<LabelHit> scenes = new ArrayList<>();
-        List<LabelHit> props = new ArrayList<>();
-        List<LabelHit> acts = new ArrayList<>();
-        List<LabelHit> objs = new ArrayList<>();
-        
-        if (scorer != null) {
-            long scoreStart = System.currentTimeMillis();
-            tags = scorer.scoreGroup(globalEmb, "top_tags", 
-                topKs.get("top_tags"), thresholds.get("top_tags"));
-            scenes = scorer.scoreGroup(globalEmb, "scenes",
-                topKs.get("scenes"), thresholds.get("scenes"));
-            props = scorer.scoreGroup(globalEmb, "properties",
-                topKs.get("properties"), thresholds.get("properties"));
-            acts = scorer.scoreGroup(globalEmb, "activities",
-                topKs.get("activities"), thresholds.get("activities"));
-            objs = scorer.scoreGroup(globalEmb, "objects",
-                topKs.get("objects"), thresholds.get("objects"));
-            logger.debug("Global scoring done in {}ms: tags={}, scenes={}, props={}, acts={}, objs={}",
-                System.currentTimeMillis() - scoreStart, tags.size(), scenes.size(), props.size(), acts.size(), objs.size());
+        try {
+            BufferedImage centerCrop = ImageUtils.centerCrop(image, 0.8);
+            BufferedImage fitResize = ImageUtils.fitResize(image, 224);
+            logger.debug("Generated global views: centerCrop={}x{}, fitResize={}x{}",
+                centerCrop.getWidth(), centerCrop.getHeight(), fitResize.getWidth(), fitResize.getHeight());
             
-            if (useCrops) {
-                long cropStart = System.currentTimeMillis();
-                List<LabelHit> cropHits = processCrops(image);
-                objs = scorer.mergeObjectHits(objs, cropHits);
-                logger.debug("Crop processing done in {}ms: {} crop hits, {} merged objects",
-                    System.currentTimeMillis() - cropStart, cropHits.size(), objs.size());
+            long embedStart = System.currentTimeMillis();
+            float[] e1 = clipModel.embedImage(centerCrop);
+            float[] e2 = clipModel.embedImage(fitResize);
+            // Release resized copies immediately after embedding
+            fitResize.flush();
+            // centerCrop is a subimage view, no separate flush needed
+            
+            float[] globalEmb = SimilarityScorer.averageAndNormalize(e1, e2);
+            logger.debug("Global embedding computed in {}ms (dim={})", System.currentTimeMillis() - embedStart, globalEmb.length);
+            
+            List<LabelHit> tags = new ArrayList<>();
+            List<LabelHit> scenes = new ArrayList<>();
+            List<LabelHit> props = new ArrayList<>();
+            List<LabelHit> acts = new ArrayList<>();
+            List<LabelHit> objs = new ArrayList<>();
+            
+            if (scorer != null) {
+                long scoreStart = System.currentTimeMillis();
+                tags = scorer.scoreGroup(globalEmb, "top_tags", 
+                    topKs.get("top_tags"), thresholds.get("top_tags"));
+                scenes = scorer.scoreGroup(globalEmb, "scenes",
+                    topKs.get("scenes"), thresholds.get("scenes"));
+                props = scorer.scoreGroup(globalEmb, "properties",
+                    topKs.get("properties"), thresholds.get("properties"));
+                acts = scorer.scoreGroup(globalEmb, "activities",
+                    topKs.get("activities"), thresholds.get("activities"));
+                objs = scorer.scoreGroup(globalEmb, "objects",
+                    topKs.get("objects"), thresholds.get("objects"));
+                logger.debug("Global scoring done in {}ms: tags={}, scenes={}, props={}, acts={}, objs={}",
+                    System.currentTimeMillis() - scoreStart, tags.size(), scenes.size(), props.size(), acts.size(), objs.size());
+                
+                if (useCrops) {
+                    long cropStart = System.currentTimeMillis();
+                    List<LabelHit> cropHits = processCrops(image);
+                    objs = scorer.mergeObjectHits(objs, cropHits);
+                    logger.debug("Crop processing done in {}ms: {} crop hits, {} merged objects",
+                        System.currentTimeMillis() - cropStart, cropHits.size(), objs.size());
+                }
+                
+                tags = postProcessor.applyTagRules(tags, scenes, objs, acts, props);
+                objs = postProcessor.normalizeSynonyms(objs);
+                props = postProcessor.resolveConflicts(props);
+            } else {
+                logger.warn("Scorer unavailable (no text embeddings), skipping label scoring for '{}'", photo.getFileName());
             }
             
-            tags = postProcessor.applyTagRules(tags, scenes, objs, acts, props);
-            objs = postProcessor.normalizeSynonyms(objs);
-            props = postProcessor.resolveConflicts(props);
-        } else {
-            logger.warn("Scorer unavailable (no text embeddings), skipping label scoring for '{}'", photo.getFileName());
+            ImageMetadata metadata = new ImageMetadata();
+            metadata.setTimestamp(LocalDateTime.now());
+            metadata.setSourceFile(photo.getFilePath().toString());
+            metadata.setTopTags(tags);
+            metadata.setScenes(scenes);
+            metadata.setObjects(objs);
+            metadata.setActivities(acts);
+            metadata.setProperties(props);
+            
+            ImageMetadata.QualityStats quality = ImageUtils.computeQualityStats(image);
+            metadata.setQuality(quality);
+            
+            ImageMetadata.ColorStats colors = ImageUtils.computeColorStats(image);
+            metadata.setColors(colors);
+            
+            ImageMetadata.DebugInfo debug = new ImageMetadata.DebugInfo();
+            debug.setModel("clip-vit-base-patch32");
+            debug.setCropsUsed(useCrops ? 13 : 0);
+            debug.setProcessingTimeMs(System.currentTimeMillis() - startTime);
+            metadata.setDebug(debug);
+            
+            logger.info("Processed '{}' in {}ms: tags={}, scenes={}, objects={}, activities={}, properties={}",
+                photo.getFileName(), debug.getProcessingTimeMs(),
+                tags.size(), scenes.size(), objs.size(), acts.size(), props.size());
+            return metadata;
+        } finally {
+            // Release the full-resolution image to free native memory
+            image.flush();
         }
-        
-        ImageMetadata metadata = new ImageMetadata();
-        metadata.setTimestamp(LocalDateTime.now());
-        metadata.setSourceFile(photo.getFilePath().toString());
-        metadata.setTopTags(tags);
-        metadata.setScenes(scenes);
-        metadata.setObjects(objs);
-        metadata.setActivities(acts);
-        metadata.setProperties(props);
-        
-        ImageMetadata.QualityStats quality = ImageUtils.computeQualityStats(image);
-        metadata.setQuality(quality);
-        
-        ImageMetadata.ColorStats colors = ImageUtils.computeColorStats(image);
-        metadata.setColors(colors);
-        
-        ImageMetadata.DebugInfo debug = new ImageMetadata.DebugInfo();
-        debug.setModel("clip-vit-base-patch32");
-        debug.setCropsUsed(useCrops ? 13 : 0);
-        debug.setProcessingTimeMs(System.currentTimeMillis() - startTime);
-        metadata.setDebug(debug);
-        
-        logger.info("Processed '{}' in {}ms: tags={}, scenes={}, objects={}, activities={}, properties={}",
-            photo.getFileName(), debug.getProcessingTimeMs(),
-            tags.size(), scenes.size(), objs.size(), acts.size(), props.size());
-        return metadata;
     }
     
     private List<LabelHit> processCrops(BufferedImage image) throws Exception {

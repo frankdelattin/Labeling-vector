@@ -156,14 +156,19 @@ public class ImageUtils {
             pb.redirectErrorStream(true);
             Process process = pb.start();
             
-            // Consume output to prevent blocking
-            try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
-                reader.lines().collect(Collectors.joining("\n"));
-            }
+            // Consume output in a separate thread to prevent blocking
+            Thread outputDrainer = new Thread(() -> {
+                try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
+                    while (reader.readLine() != null) { /* drain */ }
+                } catch (IOException ignored) {}
+            });
+            outputDrainer.setDaemon(true);
+            outputDrainer.start();
             
             boolean completed = process.waitFor(30, TimeUnit.SECONDS);
             if (!completed) {
                 process.destroyForcibly();
+                outputDrainer.interrupt();
                 logger.debug("HEIC PowerShell conversion timed out: {}", heicFile.getName());
                 return false;
             }
@@ -171,6 +176,77 @@ public class ImageUtils {
             return process.exitValue() == 0 && outputJpg.exists() && outputJpg.length() > 0;
         } catch (Exception e) {
             logger.debug("HEIC PowerShell conversion failed: {}", e.getMessage());
+            return false;
+        }
+    }
+    
+    /**
+     * Load a small thumbnail for display purposes. For HEIC, converts to a small JPEG
+     * instead of loading the full-resolution image. This saves massive amounts of memory.
+     */
+    public static BufferedImage loadThumbnail(Path path, int maxSize) throws IOException {
+        String name = path.getFileName().toString().toLowerCase();
+        
+        if (name.endsWith(".heic") || name.endsWith(".heif")) {
+            return loadHeicThumbnail(path, maxSize);
+        }
+        
+        // For non-HEIC, use ImageIO with a small read
+        BufferedImage full = ImageIO.read(path.toFile());
+        if (full == null) {
+            throw new IOException("Failed to load thumbnail: " + path);
+        }
+        if (full.getWidth() <= maxSize && full.getHeight() <= maxSize) {
+            return full;
+        }
+        BufferedImage thumb = fitResize(full, maxSize);
+        full.flush();
+        return thumb;
+    }
+    
+    private static BufferedImage loadHeicThumbnail(Path path, int maxSize) throws IOException {
+        File heicFile = path.toFile();
+        File tempJpg = Files.createTempFile("heic_thumb_", ".jpg").toFile();
+        
+        try {
+            // Try ImageMagick with thumbnail flag (much faster, uses embedded thumbnail when available)
+            if (tryImageMagickThumbnail(heicFile, tempJpg, maxSize)) {
+                BufferedImage img = ImageIO.read(tempJpg);
+                if (img != null) return img;
+            }
+            
+            // Fallback: load full image and resize
+            BufferedImage full = loadHeicImage(path);
+            BufferedImage thumb = fitResize(full, maxSize);
+            full.flush();
+            return thumb;
+        } finally {
+            tempJpg.delete();
+        }
+    }
+    
+    private static boolean tryImageMagickThumbnail(File heicFile, File outputJpg, int maxSize) {
+        try {
+            ProcessBuilder pb = new ProcessBuilder(
+                "magick", heicFile.getAbsolutePath(), "-thumbnail", maxSize + "x" + maxSize, outputJpg.getAbsolutePath()
+            );
+            pb.redirectErrorStream(true);
+            Process process = pb.start();
+            // Drain output
+            Thread drainer = new Thread(() -> {
+                try (BufferedReader r = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
+                    while (r.readLine() != null) {}
+                } catch (IOException ignored) {}
+            });
+            drainer.setDaemon(true);
+            drainer.start();
+            boolean completed = process.waitFor(10, TimeUnit.SECONDS);
+            if (!completed) {
+                process.destroyForcibly();
+                return false;
+            }
+            return process.exitValue() == 0 && outputJpg.exists() && outputJpg.length() > 0;
+        } catch (Exception e) {
             return false;
         }
     }
