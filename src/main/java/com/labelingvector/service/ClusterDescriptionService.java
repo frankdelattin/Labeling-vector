@@ -13,7 +13,9 @@ import java.io.*;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -68,7 +70,7 @@ public class ClusterDescriptionService {
 
         // Compute category-weighted normalized tag weights
         EventTypeScorer.WeightResult wr = eventTypeScorer.computeNormalizedWeights(cluster);
-        Map<String, Double> eventScores = eventTypeScorer.scoreEventTypes(wr.weightedTags);
+        Map<String, Double> eventScores = eventTypeScorer.scoreEventTypes(wr.weightedTags, wr);
         Map<String, Double> topScores = eventTypeScorer.topEventTypes(eventScores, 5);
 
         cluster.setNormalizedTagWeights(wr.weightedTags);
@@ -122,6 +124,14 @@ public class ClusterDescriptionService {
             DateTimeFormatter fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
             sb.append(" taken from ").append(cluster.getStartTime().format(fmt));
             sb.append(" to ").append(cluster.getEndTime().format(fmt));
+
+            // Add midpoint time with time-of-day label for LLM context
+            LocalDateTime midpoint = cluster.getStartTime().plus(
+                ChronoUnit.MINUTES.between(cluster.getStartTime(), cluster.getEndTime()) / 2,
+                ChronoUnit.MINUTES);
+            String timeOfDay = getTimeOfDayLabel(midpoint.getHour());
+            sb.append(String.format("\nThe midpoint time is %s (%s)",
+                midpoint.format(DateTimeFormatter.ofPattern("HH:mm")), timeOfDay));
         }
         sb.append(".\n\n");
 
@@ -187,10 +197,35 @@ public class ClusterDescriptionService {
         sb.append("Answer: What am I doing here? What event or activity is captured?\n");
         sb.append("Use the dominant activities and objects to make the description specific.\n");
         sb.append("Do NOT repeat the event type name. Be concrete and personal.\n\n");
+
+        // Forbidden words and conditional mentions
+        sb.append("STRICT RULES:\n");
+        sb.append("- NEVER use the word 'friends' (you cannot determine relationships from photos)\n");
+        sb.append("- NEVER mention 'picnic' unless food AND outdoor are both dominant tags\n");
+        sb.append("- NEVER mention 'renovation' or 'remodeling' unless renovation/construction tags appear in 30%+ of photos\n");
+        sb.append("- NEVER mention 'sea' or 'ocean' unless they appear in the dominant objects or scenes above\n");
+        sb.append("- NEVER mention 'tower' unless it appears in the dominant objects above\n");
+        sb.append("- NEVER mention 'fashion' unless fashion-related tags are dominant\n");
+        sb.append("- Only mention specific objects/scenes that appear in the lists above\n");
+        sb.append("- Use the time of day to inform your description (e.g., morning, lunch, evening)\n\n");
+
         sb.append("Respond EXACTLY in this format (nothing else):\n");
         sb.append("DESCRIPTION: <your 20-word-max description>\n");
 
         return sb.toString();
+    }
+
+    /**
+     * Map hour of day to a human-readable time-of-day label for LLM context.
+     */
+    private String getTimeOfDayLabel(int hour) {
+        if (hour >= 5 && hour < 8) return "early morning";
+        if (hour >= 8 && hour < 11) return "morning";
+        if (hour >= 11 && hour < 14) return "midday/lunchtime";
+        if (hour >= 14 && hour < 17) return "afternoon";
+        if (hour >= 17 && hour < 20) return "evening";
+        if (hour >= 20 && hour < 23) return "night";
+        return "late night";
     }
 
     /**

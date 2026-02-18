@@ -45,6 +45,50 @@ public class EventTypeScorer {
         "pizza", "sushi", "burger", "sandwich", "pasta", "salad", "steak"
     );
 
+    // Picnic requires food + outdoor in the SAME photo
+    private static final Set<String> PICNIC_TAGS = Set.of("picnic");
+    private static final Set<String> PICNIC_FOOD_TAGS = Set.of(
+        "food", "eating", "drinking", "pizza", "burger", "sandwich", "salad",
+        "fruit", "bread", "cake", "ice cream", "barbecue", "cooking",
+        "plate", "bowl", "food tray", "blanket"
+    );
+    private static final Set<String> OUTDOOR_TAGS = Set.of(
+        "outdoor", "park", "garden", "meadow", "countryside", "field", "beach",
+        "forest", "nature", "natural setting", "trail"
+    );
+
+    // Bicycle tags for cross-suppression of Nature/Hiking
+    private static final Set<String> BICYCLE_TAGS = Set.of(
+        "bicycle", "cycling", "riding a bike", "bicycle helmet"
+    );
+    // Camping tags for cross-suppression of Nature/Hiking
+    private static final Set<String> CAMPING_TAGS = Set.of(
+        "tent", "campsite", "campfire", "camping", "sleeping bag", "caravan", "glamping"
+    );
+    private static final double CROSS_SUPPRESSION_FACTOR = 0.30; // reduce competing type by 30%
+    private static final double CROSS_SUPPRESSION_THRESHOLD = 0.25; // tag must be in >=25% of photos
+
+    // Document dominance tags
+    private static final Set<String> DOCUMENT_TAGS = Set.of(
+        "document", "paper", "notebook", "whiteboard", "printed text", "screenshot",
+        "text visible", "signage", "taking notes", "documenting"
+    );
+    private static final double DOCUMENT_DOMINANCE_THRESHOLD = 0.60;
+
+    // Home interior dominance tags
+    private static final Set<String> HOME_INTERIOR_TAGS = Set.of(
+        "home interior", "living room", "bedroom", "bathroom", "kitchen", "balcony",
+        "home", "house", "apartment", "indoor"
+    );
+    private static final double HOME_DOMINANCE_THRESHOLD = 0.65;
+
+    // Renovation tags — only allow "Home Renovations" if these are present in >=30%
+    private static final Set<String> RENOVATION_TAGS = Set.of(
+        "renovating", "construction site", "tools", "drill", "hammer", "paint roller",
+        "diy", "scaffolding"
+    );
+    private static final double RENOVATION_THRESHOLD = 0.30;
+
     private final List<EventType> eventTypes;
 
     public EventTypeScorer() {
@@ -86,6 +130,12 @@ public class EventTypeScorer {
 
         int photoCount = 0;
         boolean clusterHasFoodContext = false;
+        int picnicValidPhotos = 0;  // photos with both food AND outdoor
+        int bicyclePhotos = 0;      // photos with bicycle-related tags
+        int campingPhotos = 0;      // photos with camping-related tags
+        int documentPhotos = 0;     // photos with document-related tags
+        int homeInteriorPhotos = 0; // photos with home interior tags
+        int renovationPhotos = 0;   // photos with renovation tags
 
         for (Photo photo : cluster.getPhotos()) {
             if (photo.getMetadata() == null) continue;
@@ -98,18 +148,33 @@ public class EventTypeScorer {
             countLabels(photo.getMetadata().getActivities(), activityCounts, tagCategory, "activities");
             countLabels(photo.getMetadata().getProperties(), propertyCounts, tagCategory, "properties");
 
-            // Check food context for meal-activity business rule
+            // Collect all tags from this photo for business rule checks
             Set<String> photoTags = new HashSet<>();
             collectTagNames(photoTags, photo.getMetadata().getTopTags());
             collectTagNames(photoTags, photo.getMetadata().getScenes());
             collectTagNames(photoTags, photo.getMetadata().getObjects());
             collectTagNames(photoTags, photo.getMetadata().getActivities());
+            collectTagNames(photoTags, photo.getMetadata().getProperties());
+
+            // Check food context for meal-activity business rule
             for (String ft : FOOD_CONTEXT_TAGS) {
                 if (photoTags.contains(ft)) {
                     clusterHasFoodContext = true;
                     break;
                 }
             }
+
+            // Picnic business rule: count photos with BOTH food AND outdoor
+            boolean hasFood = photoTags.stream().anyMatch(PICNIC_FOOD_TAGS::contains);
+            boolean hasOutdoor = photoTags.stream().anyMatch(OUTDOOR_TAGS::contains);
+            if (hasFood && hasOutdoor) picnicValidPhotos++;
+
+            // Cross-suppression tracking
+            if (photoTags.stream().anyMatch(BICYCLE_TAGS::contains)) bicyclePhotos++;
+            if (photoTags.stream().anyMatch(CAMPING_TAGS::contains)) campingPhotos++;
+            if (photoTags.stream().anyMatch(DOCUMENT_TAGS::contains)) documentPhotos++;
+            if (photoTags.stream().anyMatch(HOME_INTERIOR_TAGS::contains)) homeInteriorPhotos++;
+            if (photoTags.stream().anyMatch(RENOVATION_TAGS::contains)) renovationPhotos++;
         }
 
         if (photoCount == 0) {
@@ -150,33 +215,68 @@ public class EventTypeScorer {
             }
         }
 
+        // Picnic business rule: zero out picnic if no photos have BOTH food AND outdoor
+        if (picnicValidPhotos == 0) {
+            for (String pt : PICNIC_TAGS) {
+                if (weights.containsKey(pt)) {
+                    logger.debug("Cluster {}: zeroing '{}' — no photos with both food+outdoor",
+                        cluster.getId(), pt);
+                    weights.put(pt, 0.0);
+                }
+            }
+        }
+
         // Sort by weight descending
         Map<String, Double> sorted = weights.entrySet().stream()
             .sorted(Map.Entry.<String, Double>comparingByValue().reversed())
             .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue,
                 (a, b) -> a, LinkedHashMap::new));
 
-        // Log dominant tags
+        // Log dominant tags and business rule stats
         logger.debug("Cluster {}: {} weighted tags across {} photos, " +
             "activities={}, scenes={}, objects={} ({}>=60%), top_tags={}, " +
-            "top weighted: {}",
+            "bicycle={}/{}, camping={}/{}, document={}/{}, homeInterior={}/{}, renovation={}/{}, " +
+            "picnicValid={}/{}, top weighted: {}",
             cluster.getId(), sorted.size(), photoCount,
             activityCounts.size(), sceneCounts.size(), objectCounts.size(),
             objectCounts.entrySet().stream()
                 .filter(e -> (double)e.getValue()/total >= OBJECT_DOMINANCE_THRESHOLD).count(),
             tagCounts.size(),
+            bicyclePhotos, photoCount, campingPhotos, photoCount,
+            documentPhotos, photoCount, homeInteriorPhotos, photoCount,
+            renovationPhotos, photoCount, picnicValidPhotos, photoCount,
             topN(sorted, 10));
 
-        return new WeightResult(sorted, tagCounts, sceneCounts,
+        WeightResult wr = new WeightResult(sorted, tagCounts, sceneCounts,
             objectCounts, activityCounts, propertyCounts, photoCount);
+        // Store cross-suppression data for scoreEventTypes
+        wr.bicycleRatio = (double) bicyclePhotos / photoCount;
+        wr.campingRatio = (double) campingPhotos / photoCount;
+        wr.documentRatio = (double) documentPhotos / photoCount;
+        wr.homeInteriorRatio = (double) homeInteriorPhotos / photoCount;
+        wr.renovationRatio = (double) renovationPhotos / photoCount;
+        return wr;
+    }
+
+    /**
+     * Score all event types using tag weights only (no cross-suppression).
+     */
+    public Map<String, Double> scoreEventTypes(Map<String, Double> tagWeights) {
+        return scoreEventTypes(tagWeights, null);
     }
 
     /**
      * Score all event types for a cluster based on category-weighted tag weights.
+     * When WeightResult is provided, applies cross-suppression and dominance-based overrides:
+     *   - Bicycle in >=25% of photos → suppress Nature/Hiking by 30%
+     *   - Camping in >=25% of photos → suppress Nature/Hiking by 30%
+     *   - Documents in >=60% of photos → force "Documents & Notes" to top
+     *   - Home interior in >=65% of photos (without renovation) → force "Home & Daily Life"
+     *   - Renovation in <30% of photos → zero out "Home Renovations"
      * 
      * @return ordered map of event type name -> score, sorted descending by score
      */
-    public Map<String, Double> scoreEventTypes(Map<String, Double> tagWeights) {
+    public Map<String, Double> scoreEventTypes(Map<String, Double> tagWeights, WeightResult wr) {
         Map<String, Double> scores = new LinkedHashMap<>();
 
         for (EventType et : eventTypes) {
@@ -190,6 +290,58 @@ public class EventTypeScorer {
                 }
             }
             scores.put(et.name, score);
+        }
+
+        // Apply cross-suppression and dominance rules when WeightResult is available
+        if (wr != null) {
+            // Bicycle cross-suppression: reduce Nature/Hiking when bikes are present
+            if (wr.bicycleRatio >= CROSS_SUPPRESSION_THRESHOLD) {
+                Double natureScore = scores.get("Nature/Hiking");
+                if (natureScore != null && natureScore > 0) {
+                    double suppressed = natureScore * (1.0 - CROSS_SUPPRESSION_FACTOR);
+                    scores.put("Nature/Hiking", suppressed);
+                    logger.debug("Cross-suppression: Nature/Hiking {} -> {} (bicycle ratio {}%)",
+                        natureScore, suppressed, (int)(wr.bicycleRatio * 100));
+                }
+            }
+
+            // Camping cross-suppression: reduce Nature/Hiking when camping gear is present
+            if (wr.campingRatio >= CROSS_SUPPRESSION_THRESHOLD) {
+                Double natureScore = scores.get("Nature/Hiking");
+                if (natureScore != null && natureScore > 0) {
+                    double suppressed = natureScore * (1.0 - CROSS_SUPPRESSION_FACTOR);
+                    scores.put("Nature/Hiking", suppressed);
+                    logger.debug("Cross-suppression: Nature/Hiking {} -> {} (camping ratio {}%)",
+                        natureScore, suppressed, (int)(wr.campingRatio * 100));
+                }
+            }
+
+            // Document dominance: force Documents & Notes to top
+            if (wr.documentRatio >= DOCUMENT_DOMINANCE_THRESHOLD) {
+                double maxScore = scores.values().stream().mapToDouble(Double::doubleValue).max().orElse(0);
+                scores.put("Documents & Notes", maxScore + 10.0); // force to top
+                logger.debug("Document dominance: forcing 'Documents & Notes' (ratio {}%)",
+                    (int)(wr.documentRatio * 100));
+            }
+
+            // Home interior dominance: force Home & Daily Life (only if no renovation)
+            if (wr.homeInteriorRatio >= HOME_DOMINANCE_THRESHOLD
+                    && wr.renovationRatio < RENOVATION_THRESHOLD) {
+                double maxScore = scores.values().stream().mapToDouble(Double::doubleValue).max().orElse(0);
+                scores.put("Home & Daily Life", maxScore + 10.0); // force to top
+                logger.debug("Home dominance: forcing 'Home & Daily Life' (interior {}%, renovation {}%)",
+                    (int)(wr.homeInteriorRatio * 100), (int)(wr.renovationRatio * 100));
+            }
+
+            // Renovation gate: zero out Home Renovations if renovation tags < 30%
+            if (wr.renovationRatio < RENOVATION_THRESHOLD) {
+                Double renovScore = scores.get("Home Renovations");
+                if (renovScore != null && renovScore > 0) {
+                    scores.put("Home Renovations", 0.0);
+                    logger.debug("Renovation gate: zeroing 'Home Renovations' (ratio {}% < {}%)",
+                        (int)(wr.renovationRatio * 100), (int)(RENOVATION_THRESHOLD * 100));
+                }
+            }
         }
 
         // Sort descending by score
@@ -402,22 +554,25 @@ public class EventTypeScorer {
             Map.entry("sightseeing", 1.0)
         )));
 
-        types.add(new EventType("Camping & Picnic", Map.ofEntries(
-            Map.entry("camping", 3.0), Map.entry("picnic", 3.0),
-            Map.entry("campsite", 2.5), Map.entry("tent", 2.5),
-            Map.entry("campfire", 2.5), Map.entry("outdoor", 1.5),
-            Map.entry("meadow", 2.0), Map.entry("countryside", 2.0),
+        types.add(new EventType("Camping", Map.ofEntries(
+            Map.entry("camping", 3.5), Map.entry("campsite", 3.0),
+            Map.entry("tent", 3.0), Map.entry("campfire", 3.0),
+            Map.entry("sleeping bag", 2.5), Map.entry("caravan", 2.5),
+            Map.entry("glamping", 3.0), Map.entry("outdoor", 1.5),
+            Map.entry("meadow", 1.5), Map.entry("countryside", 1.5),
             Map.entry("nature", 1.5), Map.entry("forest", 1.5),
-            Map.entry("relaxing", 1.5), Map.entry("barbecue", 2.0),
-            Map.entry("blanket", 1.5)
+            Map.entry("relaxing", 1.0), Map.entry("barbecue", 1.5),
+            Map.entry("blanket", 1.0)
         )));
 
         types.add(new EventType("Bicycle Tour", Map.ofEntries(
-            Map.entry("cycling", 3.0), Map.entry("riding a bike", 3.0),
-            Map.entry("bicycle", 3.0), Map.entry("bicycle helmet", 2.0),
-            Map.entry("trail", 2.0), Map.entry("road", 1.5),
+            Map.entry("cycling", 3.5), Map.entry("riding a bike", 3.5),
+            Map.entry("bicycle", 3.5), Map.entry("bicycle helmet", 2.5),
+            Map.entry("helmet", 1.5), Map.entry("trail", 2.0),
+            Map.entry("road", 2.0), Map.entry("highway", 1.5),
             Map.entry("countryside", 1.5), Map.entry("nature", 1.0),
-            Map.entry("outdoor", 1.0), Map.entry("sports", 1.0)
+            Map.entry("outdoor", 1.5), Map.entry("sports", 1.5),
+            Map.entry("backpack", 1.0)
         )));
 
         types.add(new EventType("Shopping Trip", Map.ofEntries(
@@ -535,14 +690,43 @@ public class EventTypeScorer {
             Map.entry("name tag", 2.0), Map.entry("work", 1.5)
         )));
 
-        types.add(new EventType("Home/Renovations", Map.ofEntries(
-            Map.entry("home interior", 2.5), Map.entry("living room", 2.0),
-            Map.entry("bedroom", 2.0), Map.entry("bathroom", 2.0),
+        types.add(new EventType("Home & Daily Life", Map.ofEntries(
+            Map.entry("home interior", 3.0), Map.entry("living room", 2.5),
+            Map.entry("bedroom", 2.5), Map.entry("bathroom", 2.0),
             Map.entry("kitchen", 2.0), Map.entry("balcony", 1.5),
-            Map.entry("construction site", 2.5), Map.entry("renovating", 2.5),
-            Map.entry("tools", 2.0), Map.entry("furniture", 2.0),
-            Map.entry("diy", 2.0), Map.entry("decorating", 2.0),
-            Map.entry("home", 2.0), Map.entry("house", 1.5)
+            Map.entry("home", 2.5), Map.entry("house", 2.0),
+            Map.entry("furniture", 2.0), Map.entry("sofa", 1.5),
+            Map.entry("bed", 1.5), Map.entry("tv", 1.0),
+            Map.entry("indoor", 1.5), Map.entry("family", 1.0),
+            Map.entry("relaxing", 1.0), Map.entry("decorating", 1.5)
+        )));
+
+        types.add(new EventType("Home Renovations", Map.ofEntries(
+            Map.entry("renovating", 3.5), Map.entry("construction site", 3.0),
+            Map.entry("tools", 3.0), Map.entry("drill", 2.5),
+            Map.entry("hammer", 2.5), Map.entry("paint roller", 2.5),
+            Map.entry("diy", 3.0), Map.entry("home interior", 1.5),
+            Map.entry("home", 1.5), Map.entry("house", 1.5),
+            Map.entry("furniture", 1.5)
+        )));
+
+        types.add(new EventType("Documents & Notes", Map.ofEntries(
+            Map.entry("document", 3.5), Map.entry("paper", 3.0),
+            Map.entry("notebook", 3.0), Map.entry("whiteboard", 3.0),
+            Map.entry("printed text", 2.5), Map.entry("screenshot", 2.5),
+            Map.entry("text visible", 2.0), Map.entry("signage", 1.5),
+            Map.entry("taking notes", 2.5), Map.entry("documenting", 2.5),
+            Map.entry("studying", 1.5), Map.entry("reading", 1.5)
+        )));
+
+        types.add(new EventType("Hotel & Accommodation", Map.ofEntries(
+            Map.entry("hotel", 3.5), Map.entry("hotel room", 3.5),
+            Map.entry("hotel lobby", 3.0), Map.entry("resort", 3.0),
+            Map.entry("lobby", 2.0), Map.entry("glamping", 2.5),
+            Map.entry("bed", 2.0), Map.entry("room key", 2.0),
+            Map.entry("towel", 1.5), Map.entry("swimming pool", 1.5),
+            Map.entry("balcony", 1.5), Map.entry("spa", 1.5),
+            Map.entry("bedroom", 1.5), Map.entry("bathroom", 1.0)
         )));
 
         return types;
@@ -563,6 +747,7 @@ public class EventTypeScorer {
     /**
      * Result of computing normalized weights, including per-category raw counts
      * for prompt building and the weighted tag map for scoring.
+     * Also includes cross-suppression ratios computed during weight analysis.
      */
     public static class WeightResult {
         public final Map<String, Double> weightedTags;
@@ -572,6 +757,13 @@ public class EventTypeScorer {
         public final Map<String, Integer> activityCounts;
         public final Map<String, Integer> propertyCounts;
         public final int photoCount;
+
+        // Cross-suppression ratios (set after construction)
+        public double bicycleRatio;
+        public double campingRatio;
+        public double documentRatio;
+        public double homeInteriorRatio;
+        public double renovationRatio;
 
         WeightResult(Map<String, Double> weightedTags,
                      Map<String, Integer> tagCounts, Map<String, Integer> sceneCounts,

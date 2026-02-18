@@ -21,7 +21,7 @@
         "church", "cathedral", "temple", "mosque", "synagogue",
         "castle", "palace", "monument", "ruins", "historic site",
         "airport", "train station", "subway station", "bus stop",
-        "hotel", "lobby", "office", "coworking space", "classroom", "library",
+        "hotel", "hotel room", "hotel lobby", "lobby", "resort", "office", "coworking space", "classroom", "library",
         "shopping mall", "store", "supermarket", "bookstore",
         "home interior", "living room", "bedroom", "bathroom", "balcony",
         "workshop", "factory", "construction site", "warehouse",
@@ -100,7 +100,10 @@
         "furniture", "curtain",
         "notebook", "whiteboard",
         "neon lights", "disco ball",
-        "dj equipment"
+        "dj equipment",
+        "document", "paper", "screenshot", "printed text",
+        "sleeping bag", "caravan", "blanket",
+        "room key", "towel"
       ],
       "threshold": 0.27,
       "top_k": 12
@@ -134,7 +137,8 @@
         "carnival", "masquerade",
         "renovating", "diy", "decorating",
         "relaxing", "photography",
-        "performance", "drama"
+        "performance", "drama",
+        "glamping", "taking notes", "documenting"
       ],
       "threshold": 0.26,
       "top_k": 5
