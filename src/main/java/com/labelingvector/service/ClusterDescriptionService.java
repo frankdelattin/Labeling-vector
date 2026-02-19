@@ -76,10 +76,33 @@ public class ClusterDescriptionService {
         cluster.setNormalizedTagWeights(wr.weightedTags);
         cluster.setEventTypeScores(eventScores);
 
-        // Title = ALWAYS the #1 scored event type
+        // Title rule: include all event types within 10% of top score
+        // AND all event types scoring above 9.9 (strong signal)
+        // AND "Selfies" if 60%+ photos have selfie property tag
         String title = "Unknown";
         if (!topScores.isEmpty()) {
-            title = topScores.keySet().iterator().next();
+            double topScore = topScores.values().iterator().next();
+            double threshold = topScore * 0.90; // 10% below top
+            LinkedHashSet<String> titleSet = new LinkedHashSet<>();
+            // First: add all within 10% of top (from top-5)
+            for (Map.Entry<String, Double> entry : topScores.entrySet()) {
+                if (entry.getValue() >= threshold && entry.getValue() > 0) {
+                    titleSet.add(entry.getKey());
+                }
+            }
+            // Second: add ALL event types scoring above 9.9 (from full scores)
+            for (Map.Entry<String, Double> entry : eventScores.entrySet()) {
+                if (entry.getValue() >= 9.9) {
+                    titleSet.add(entry.getKey());
+                }
+            }
+            // Third: selfie business rule — 60%+ selfie property tag → add "Selfies"
+            if (wr.selfieRatio >= 0.60) {
+                titleSet.add("Selfies");
+                logger.debug("Cluster {}: selfie ratio {}% → adding 'Selfies' to title",
+                    cluster.getId(), (int)(wr.selfieRatio * 100));
+            }
+            title = titleSet.isEmpty() ? "Unknown" : String.join(" / ", titleSet);
         }
         cluster.setLabel(title);
 
@@ -110,8 +133,8 @@ public class ClusterDescriptionService {
 
     /**
      * Build a focused prompt for description generation.
-     * Shows top-3 event scores, dominant activities, dominant tags, dominant objects (>=60%),
-     * and scene context. Properties are excluded entirely.
+     * Feeds the LLM the top 15 dominant tags (merged from all categories except properties)
+     * with their occurrence counts. No album names are passed.
      */
     String buildPrompt(Cluster cluster, EventTypeScorer.WeightResult wr,
                        Map<String, Double> top3EventScores) {
@@ -125,7 +148,7 @@ public class ClusterDescriptionService {
             sb.append(" taken from ").append(cluster.getStartTime().format(fmt));
             sb.append(" to ").append(cluster.getEndTime().format(fmt));
 
-            // Add midpoint time with time-of-day label for LLM context
+            // Add midpoint time with time-of-day label
             LocalDateTime midpoint = cluster.getStartTime().plus(
                 ChronoUnit.MINUTES.between(cluster.getStartTime(), cluster.getEndTime()) / 2,
                 ChronoUnit.MINUTES);
@@ -135,84 +158,48 @@ public class ClusterDescriptionService {
         }
         sb.append(".\n\n");
 
-        // Event type (already decided)
-        sb.append("This cluster is categorized as: \"").append(cluster.getLabel()).append("\"\n");
-        if (top3EventScores.size() > 1) {
-            sb.append("Also relevant:");
-            int i = 0;
-            for (Map.Entry<String, Double> entry : top3EventScores.entrySet()) {
-                if (i == 0) { i++; continue; } // skip #1, already shown
-                sb.append(String.format(" \"%s\" (%.1f)", entry.getKey(), entry.getValue()));
-                if (i < top3EventScores.size() - 1) sb.append(",");
-                i++;
-            }
-            sb.append("\n");
+        // Merge all tag counts EXCEPT properties, sorted by count descending, top 15
+        Map<String, Integer> mergedCounts = new LinkedHashMap<>();
+        mergeCounts(mergedCounts, wr.tagCounts);
+        mergeCounts(mergedCounts, wr.sceneCounts);
+        mergeCounts(mergedCounts, wr.objectCounts);
+        mergeCounts(mergedCounts, wr.activityCounts);
+        // Properties are EXCLUDED
+
+        List<Map.Entry<String, Integer>> top15 = mergedCounts.entrySet().stream()
+            .sorted(Map.Entry.<String, Integer>comparingByValue().reversed())
+            .limit(15)
+            .collect(Collectors.toList());
+
+        sb.append("The top tags detected across all photos (tag: count out of ").append(pc).append(" photos):\n");
+        for (Map.Entry<String, Integer> entry : top15) {
+            sb.append(String.format("  - %s: %d/%d (%.0f%%)\n",
+                entry.getKey(), entry.getValue(), pc,
+                (double) entry.getValue() / pc * 100));
         }
         sb.append("\n");
 
-        // Dominant activities (all, sorted by frequency)
-        Map<String, Double> domActivities = eventTypeScorer.getDominantTags(wr.activityCounts, pc, 0.15);
-        if (!domActivities.isEmpty()) {
-            sb.append("Activities detected: ");
-            sb.append(domActivities.entrySet().stream()
-                .map(e -> String.format("%s (%.0f%%)", e.getKey(), e.getValue() * 100))
-                .collect(Collectors.joining(", ")));
-            sb.append("\n");
-        }
-
-        // Dominant top-level tags
-        Map<String, Double> domTags = eventTypeScorer.getDominantTags(wr.tagCounts, pc, 0.20);
-        if (!domTags.isEmpty()) {
-            sb.append("Main themes: ");
-            sb.append(domTags.entrySet().stream()
-                .map(e -> String.format("%s (%.0f%%)", e.getKey(), e.getValue() * 100))
-                .collect(Collectors.joining(", ")));
-            sb.append("\n");
-        }
-
-        // Dominant objects (>=60% only)
-        Map<String, Double> domObjects = eventTypeScorer.getDominantTags(wr.objectCounts, pc, OBJECT_PROMPT_THRESHOLD);
-        if (!domObjects.isEmpty()) {
-            sb.append("Key objects (in 60%+ of photos): ");
-            sb.append(domObjects.entrySet().stream()
-                .map(e -> String.format("%s (%.0f%%)", e.getKey(), e.getValue() * 100))
-                .collect(Collectors.joining(", ")));
-            sb.append("\n");
-        }
-
-        // Scene context (top scenes)
-        Map<String, Double> domScenes = eventTypeScorer.getDominantTags(wr.sceneCounts, pc, 0.20);
-        if (!domScenes.isEmpty()) {
-            sb.append("Locations/scenes: ");
-            sb.append(domScenes.entrySet().stream()
-                .limit(10)
-                .map(e -> String.format("%s (%.0f%%)", e.getKey(), e.getValue() * 100))
-                .collect(Collectors.joining(", ")));
-            sb.append("\n");
-        }
-
-        // Properties are EXCLUDED — not shown to LLM
-
-        sb.append("\nThese are MY personal photos. Write a description of 20 words or less.\n");
-        sb.append("Answer: What am I doing here? What event or activity is captured?\n");
-        sb.append("Use the dominant activities and objects to make the description specific.\n");
-        sb.append("Do NOT repeat the event type name. Be concrete and personal.\n\n");
-
-        // Forbidden words and conditional mentions
-        sb.append("STRICT RULES:\n");
-        sb.append("- NEVER use the word 'friends' (you cannot determine relationships from photos)\n");
-        sb.append("- NEVER mention 'picnic' unless food AND outdoor are both dominant tags\n");
-        sb.append("- NEVER mention 'renovation' or 'remodeling' unless renovation/construction tags appear in 30%+ of photos\n");
-        sb.append("- NEVER mention 'sea' or 'ocean' unless they appear in the dominant objects or scenes above\n");
-        sb.append("- NEVER mention 'tower' unless it appears in the dominant objects above\n");
-        sb.append("- NEVER mention 'fashion' unless fashion-related tags are dominant\n");
-        sb.append("- Only mention specific objects/scenes that appear in the lists above\n");
-        sb.append("- Use the time of day to inform your description (e.g., morning, lunch, evening)\n\n");
+        sb.append("These are MY personal photos. Write a factual description of 20 words or less.\n");
+        sb.append("Describe ONLY what the tags indicate. What am I doing? What is the setting?\n");
+        sb.append("Be descriptive and factual, NOT poetic or creative.\n");
+        sb.append("Do NOT invent or imagine anything not supported by the tags above.\n");
+        sb.append("Do NOT hallucinate situations, people, or objects not in the tag list.\n");
+        sb.append("ONLY reference things that appear in the tag list above.\n\n");
 
         sb.append("Respond EXACTLY in this format (nothing else):\n");
-        sb.append("DESCRIPTION: <your 20-word-max description>\n");
+        sb.append("DESCRIPTION: <your 20-word-max factual description>\n");
 
         return sb.toString();
+    }
+
+    /**
+     * Merge tag counts into a target map, summing values for duplicate keys.
+     */
+    private void mergeCounts(Map<String, Integer> target, Map<String, Integer> source) {
+        if (source == null) return;
+        for (Map.Entry<String, Integer> e : source.entrySet()) {
+            target.merge(e.getKey(), e.getValue(), Integer::sum);
+        }
     }
 
     /**

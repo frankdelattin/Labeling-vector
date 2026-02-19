@@ -12,6 +12,7 @@ import javafx.scene.paint.Color;
 import javafx.scene.shape.Circle;
 
 import java.time.format.DateTimeFormatter;
+import javafx.util.Duration;
 
 /**
  * Custom list cell for displaying cluster information.
@@ -101,6 +102,9 @@ public class ClusterListCell extends ListCell<Cluster> {
             tip.setStyle("-fx-font-family: monospace; -fx-font-size: 11px;");
             tip.setWrapText(true);
             tip.setMaxWidth(400);
+            tip.setShowDelay(Duration.millis(200));
+            tip.setShowDuration(Duration.seconds(15));
+            tip.setHideDelay(Duration.millis(200));
             Tooltip.install(container, tip);
         } else {
             timingLabel.setVisible(false);

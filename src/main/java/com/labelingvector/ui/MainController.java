@@ -236,20 +236,29 @@ public class MainController {
                 .flatMap(c -> c.getPhotos().stream())
                 .collect(Collectors.toList());
             
+            // Clear label/description/scores/report so they get fully recomputed on Run Sequence
+            for (Cluster c : cachedClusters) {
+                c.setLabel(null);
+                c.setDescription(null);
+                c.setEventTypeScores(null);
+                c.setNormalizedTagWeights(null);
+                c.setProcessingReport(null);
+            }
+            
             clusters.clear();
             clusters.addAll(cachedClusters);
             
             progressBar.setVisible(false);
             int totalPhotos = photos.size();
             int taggedPhotos = (int) photos.stream().filter(Photo::isProcessed).count();
-            statusLabel.setText(String.format("Loaded %d clusters (%d photos, %d tagged) from cache",
+            statusLabel.setText(String.format("Loaded %d clusters (%d photos, %d tagged) from cache — Run Sequence to rescore",
                 cachedClusters.size(), totalPhotos, taggedPhotos));
             
             runButton.setDisable(false);
-            // Don't require model init for browsing cached data
-            // But enable sequence button only after model init (for reprocessing)
+            // Enable sequence button immediately — no CLIP model needed for rescoring cached tags
+            runSequenceButton.setDisable(false);
             
-            logger.info("Loaded {} clusters from cache ({} photos, {} tagged)",
+            logger.info("Loaded {} clusters from cache ({} photos, {} tagged) — labels cleared for rescoring",
                 cachedClusters.size(), totalPhotos, taggedPhotos);
         });
         
@@ -367,7 +376,7 @@ public class MainController {
     
     @FXML
     private void onRunSequence() {
-        if (!modelInitialized) {
+        if (!modelInitialized && !loadedFromCache) {
             showAlert("Model not yet initialized. Please wait.");
             return;
         }
@@ -416,37 +425,57 @@ public class MainController {
         Task<Void> task = new Task<>() {
             @Override
             protected Void call() throws Exception {
-                // --- Step 1: Tag extraction ---
-                long tagStart = System.currentTimeMillis();
-                labelingService.processCluster(cluster, processed -> {
-                    Platform.runLater(() -> {
-                        progressBar.setProgress((double) processed / total);
-                        statusLabel.setText(String.format("Sequence [%d/%d]: Cluster %d - %d/%d photos...",
-                            index + 1, clusters.size(), cluster.getId(), processed, total));
+                final long[] timings = {0, 0}; // [tagTimeMs, writeTimeMs]
+                
+                // Check if cluster already has tagged photos (loaded from cache)
+                boolean alreadyTagged = cluster.getPhotos().stream()
+                    .anyMatch(p -> p.getMetadata() != null);
+                
+                if (alreadyTagged) {
+                    // Skip tag extraction — reuse cached tags
+                    long taggedCount = cluster.getPhotos().stream()
+                        .filter(p -> p.getMetadata() != null).count();
+                    logger.info("Cluster {}: {}/{} photos already tagged, skipping CLIP extraction",
+                        cluster.getId(), taggedCount, total);
+                    Platform.runLater(() -> statusLabel.setText(
+                        String.format("Sequence [%d/%d]: Cluster %d — using cached tags, rescoring...",
+                            index + 1, clusters.size(), cluster.getId())));
+                } else {
+                    // --- Step 1: Tag extraction ---
+                    long tagStart = System.currentTimeMillis();
+                    labelingService.processCluster(cluster, processed -> {
+                        Platform.runLater(() -> {
+                            progressBar.setProgress((double) processed / total);
+                            statusLabel.setText(String.format("Sequence [%d/%d]: Cluster %d - %d/%d photos...",
+                                index + 1, clusters.size(), cluster.getId(), processed, total));
+                        });
                     });
-                });
-                long tagTimeMs = System.currentTimeMillis() - tagStart;
+                    timings[0] = System.currentTimeMillis() - tagStart;
+                    
+                    // --- Step 2: Metadata writing ---
+                    long writeStart = System.currentTimeMillis();
+                    if (writeXmpCheckbox != null && writeXmpCheckbox.isSelected()) {
+                        for (Photo photo : cluster.getPhotos()) {
+                            if (photo.getMetadata() != null) {
+                                metadataWriter.writeXmpSidecar(photo);
+                            }
+                        }
+                    }
+                    if (writeJsonCheckbox != null && writeJsonCheckbox.isSelected()) {
+                        for (Photo photo : cluster.getPhotos()) {
+                            if (photo.getMetadata() != null) {
+                                metadataWriter.writeJsonMetadata(photo);
+                            }
+                        }
+                    }
+                    timings[1] = System.currentTimeMillis() - writeStart;
+                }
+                
+                long tagTimeMs = timings[0];
                 double avgTagMs = total > 0 ? (double) tagTimeMs / total : 0;
+                long writeTimeMs = timings[1];
                 
-                // --- Step 2: Metadata writing ---
-                long writeStart = System.currentTimeMillis();
-                if (writeXmpCheckbox != null && writeXmpCheckbox.isSelected()) {
-                    for (Photo photo : cluster.getPhotos()) {
-                        if (photo.getMetadata() != null) {
-                            metadataWriter.writeXmpSidecar(photo);
-                        }
-                    }
-                }
-                if (writeJsonCheckbox != null && writeJsonCheckbox.isSelected()) {
-                    for (Photo photo : cluster.getPhotos()) {
-                        if (photo.getMetadata() != null) {
-                            metadataWriter.writeJsonMetadata(photo);
-                        }
-                    }
-                }
-                long writeTimeMs = System.currentTimeMillis() - writeStart;
-                
-                // --- Step 3: LLM description + album title ---
+                // --- Step 3: LLM description + album title (always runs) ---
                 Platform.runLater(() -> statusLabel.setText(
                     String.format("Sequence [%d/%d]: Generating description for cluster %d...",
                         index + 1, clusters.size(), cluster.getId())));
@@ -501,6 +530,9 @@ public class MainController {
                 index + 1, clusters.size(), cluster.getId(), descInfo));
             clusterListView.refresh();
             
+            // Incremental cache save: persist progress after each cluster
+            saveClusterCacheIncremental(index + 1);
+            
             // Force GC between clusters to reclaim image memory
             System.gc();
             
@@ -519,6 +551,25 @@ public class MainController {
         new Thread(task).start();
     }
     
+    /**
+     * Incrementally save cluster cache after each cluster completes.
+     * This ensures progress is preserved if the app crashes mid-sequence.
+     * Runs synchronously on the FX thread (fast JSON write, no thumbnails).
+     */
+    private void saveClusterCacheIncremental(int completedCount) {
+        if (currentPhotoFolder == null || clusterCacheService == null) return;
+        try {
+            Map<String, Object> settings = new LinkedHashMap<>();
+            settings.put("timeGapHours", timeGapSpinner.getValue());
+            settings.put("geoDistanceKm", geoDistanceSpinner.getValue());
+            settings.put("minPhotos", minPhotosSpinner.getValue());
+            clusterCacheService.saveClusters(currentPhotoFolder, new ArrayList<>(clusters), settings);
+            logger.debug("Incremental cache saved after {}/{} clusters", completedCount, clusters.size());
+        } catch (Exception e) {
+            logger.warn("Incremental cache save failed: {}", e.getMessage());
+        }
+    }
+
     /**
      * Save cluster data to cache and generate thumbnails in background.
      * Called after sequence completion or single cluster processing.
@@ -587,6 +638,10 @@ public class MainController {
     }
     
     private void applyThresholds() {
+        if (labelingService == null) {
+            logger.debug("labelingService not initialized, skipping threshold application");
+            return;
+        }
         if (tagsThresholdSlider != null) {
             labelingService.setThreshold("top_tags", tagsThresholdSlider.getValue());
         }

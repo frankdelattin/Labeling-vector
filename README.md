@@ -1,121 +1,191 @@
 # Labeling-vector
 
-A desktop application for AI-powered photo labeling, clustering, and album generation using CLIP vector embeddings and local LLM description generation.
+A desktop application for AI-powered photo labeling, clustering, and album generation using CLIP vector embeddings and local LLM description generation. All processing runs locally — no cloud required.
+
+---
 
 ## Features
 
 - **Folder Selection**: Browse and select folders containing photos (JPEG, PNG, HEIC/HEIF)
-- **Timestamp-based Clustering**: Groups photos using 2N neighbor algorithm based on timestamps and optional GPS proximity
-- **CLIP Vectorization**: Uses pre-trained CLIP ViT-B/32 model for semantic image understanding
+- **Timestamp + GPS Clustering**: Groups photos using Union-Find algorithm based on timestamps and optional GPS proximity
+- **CLIP Vectorization**: Uses pre-trained CLIP ViT-B/32 model (512-dim) for semantic image understanding
 - **Multi-category Labeling**: Assigns tags across 5 categories (top tags, scenes, objects, activities, properties)
-- **Event Type Scoring**: Scores each cluster against 27 predefined event types using category-weighted tag analysis
+- **Event Type Scoring**: Scores each cluster against 31 predefined event types using category-weighted tag analysis
+- **Multi-name Album Titles**: Combines multiple event types in the title using a 10% threshold rule, a >9.9 score rule, and a selfie detection rule
 - **LLM Description Generation**: Generates concise album descriptions using a local Ollama LLM (phi3:latest)
-- **Cluster Persistence**: Saves all cluster data (tags, scores, descriptions) to `.labeling-cache/clusters.json` for instant reload
-- **Thumbnail Caching**: Pre-generates JPEG thumbnails for instant cluster browsing (no HEIC conversion on-the-fly)
+- **Partial Cache Reload**: On cache load, per-photo tags are preserved but cluster titles/descriptions/scores are cleared and fully recomputed on "Run Sequence"
+- **Cluster Persistence**: Saves all cluster data to `.labeling-cache/clusters.json` for instant reload
+- **Thumbnail Caching**: Pre-generates JPEG thumbnails for instant cluster browsing
 - **Configurable Thresholds**: Fine-tune label assignment thresholds per category in the GUI
 - **Metadata Writing**: Stores labels in XMP sidecar files and/or JSON metadata files
-- **Offline Processing**: All processing happens locally — no cloud required
 
 ---
 
 ## Architecture
 
+### Project Structure
+
 ```
 labeling-vector/
-├── ontology/                          # Label definitions and prompt templates
-│   ├── labels_v1.json                 # 480 labels across 5 groups
-│   └── prompts_v1.json                # Prompt templates for CLIP text encoding
+├── ontology/                              # Label definitions and prompt templates
+│   ├── labels_v1.json                     # Labels across 5 groups
+│   ├── prompts_v1.json                    # Prompt templates for CLIP text encoding
+│   └── tag_rules.json                     # Tag derivation, synonyms, conflict resolution
+├── offline/
+│   └── build_text_embeddings.py           # Offline: generate text embeddings from ontology
+├── schemas/
+│   └── metadata.schema.json               # JSON Schema for per-photo metadata
 ├── src/main/java/com/labelingvector/
-│   ├── clip/                          # CLIP model and similarity scoring
-│   │   ├── ClipModel.java             # DJL-based CLIP image encoder
-│   │   ├── SimilarityScorer.java      # Cosine similarity + top-K selection
-│   │   └── TextEmbeddings.java        # Pre-computed text embedding loader
-│   ├── model/                         # Data models
-│   │   ├── Cluster.java               # Photo cluster with scores/description
-│   │   ├── Photo.java                 # Single photo with metadata
-│   │   ├── ImageMetadata.java         # Per-photo tags, quality, color stats
-│   │   └── LabelHit.java             # Single label match (label + score)
-│   ├── service/                       # Core processing services
-│   │   ├── LabelingService.java       # CLIP-based photo tagging pipeline
-│   │   ├── ClusteringService.java     # Timestamp/GPS clustering
-│   │   ├── EventTypeScorer.java       # Category-weighted event type scoring
-│   │   ├── ClusterDescriptionService.java  # LLM description generation
-│   │   ├── ClusterCacheService.java   # Cluster data persistence (JSON)
-│   │   ├── ThumbnailCacheService.java # Thumbnail generation and caching
-│   │   ├── MetadataWriterService.java # XMP/JSON metadata export
-│   │   └── PostProcessor.java         # Tag rules, synonyms, conflict resolution
-│   ├── ui/                            # JavaFX UI components
-│   │   ├── MainController.java        # Main application controller
-│   │   ├── ClusterListCell.java       # Cluster list item renderer
-│   │   └── PhotoTile.java            # Photo thumbnail tile with tags
-│   └── util/                          # Utilities
-│       ├── ImageUtils.java            # Image loading, HEIC conversion, crops
-│       └── ExifUtils.java             # EXIF/GPS metadata extraction
+│   ├── App.java                           # JavaFX application entry point
+│   ├── clip/                              # CLIP model and similarity scoring
+│   │   ├── ClipModel.java                 # DJL-based CLIP ViT-B/32 image encoder
+│   │   ├── SimilarityScorer.java          # Cosine similarity scoring + top-K selection
+│   │   └── TextEmbeddings.java            # Pre-computed text embedding loader (binary)
+│   ├── model/                             # Data models (POJOs)
+│   │   ├── Cluster.java                   # Photo cluster with scores, description, time range
+│   │   ├── Photo.java                     # Single photo with EXIF data and metadata
+│   │   ├── ImageMetadata.java             # Per-photo tags, quality stats, color stats
+│   │   └── LabelHit.java                  # Single label match (label + group + score + evidence)
+│   ├── service/                           # Core processing services
+│   │   ├── LabelingService.java           # CLIP-based photo tagging pipeline (orchestrator)
+│   │   ├── ClusteringService.java         # Timestamp/GPS clustering (Union-Find)
+│   │   ├── EventTypeScorer.java           # Category-weighted event type scoring (31 types)
+│   │   ├── ClusterDescriptionService.java # LLM description + title generation
+│   │   ├── ClusterCacheService.java       # Cluster data persistence (JSON serialization)
+│   │   ├── ThumbnailCacheService.java     # Thumbnail generation and caching
+│   │   ├── MetadataWriterService.java     # XMP/JSON metadata export
+│   │   └── PostProcessor.java             # Tag rules, synonyms, conflict resolution
+│   ├── ui/                                # JavaFX UI components
+│   │   ├── MainController.java            # Main application controller (orchestrates everything)
+│   │   ├── ClusterListCell.java           # Cluster list item renderer with tooltip
+│   │   └── PhotoTile.java                 # Photo thumbnail tile with tags overlay
+│   └── util/                              # Utilities
+│       ├── ImageUtils.java                # Image loading, HEIC conversion, crop generation
+│       └── ExifUtils.java                 # EXIF/GPS metadata extraction
 ├── src/main/resources/
-│   ├── embeddings/                    # Pre-computed text embeddings
-│   │   ├── embeddings_v1.bin          # Binary float16 embeddings (480 × 512)
-│   │   └── index_v1.json             # Label-to-embedding index
-│   └── ontology/                      # Runtime ontology files
-│       ├── labels_v1.json             # Label definitions
-│       └── tag_rules.json             # Tag derivation rules + synonyms
-├── generate_text_embeddings.py        # Offline: generate text embeddings
-├── models/                            # CLIP model files (downloaded once)
-└── pom.xml                            # Maven build (Java 17, JavaFX 21, DJL 0.27.0)
+│   ├── embeddings/                        # Pre-computed text embeddings
+│   │   ├── embeddings_v1.bin              # Binary float16 embeddings (N × 512)
+│   │   └── index_v1.json                  # Label-to-embedding index
+│   └── ontology/                          # Runtime ontology files (copied from ontology/)
+├── src/test/java/com/labelingvector/      # Unit tests
+│   ├── EventTypeScorerTest.java           # Tests for scoring, cross-suppression, dominance
+│   ├── ClusteringServiceTest.java         # Tests for clustering algorithm
+│   └── service/
+│       └── ClusterDescriptionServiceTest.java  # Tests for title rules, prompt building
+├── models/                                # CLIP model files (downloaded on first run)
+└── pom.xml                                # Maven build (Java 17, JavaFX 21, DJL 0.27.0)
 ```
+
+### How the Files Interact
+
+```
+User clicks "Load Folder"
+    │
+    ▼
+MainController.java ──► ExifUtils.java (read EXIF timestamps, GPS)
+    │
+    ▼
+ClusteringService.java (group photos by time + GPS using Union-Find)
+    │
+    ▼
+User clicks "Run Sequence"
+    │
+    ├──► LabelingService.java (per-photo CLIP tagging)
+    │       ├── ClipModel.java (embed image → 512-dim vector)
+    │       ├── SimilarityScorer.java (cosine similarity vs text embeddings)
+    │       ├── TextEmbeddings.java (load pre-computed text vectors)
+    │       └── PostProcessor.java (tag rules, synonyms, conflicts)
+    │
+    ├──► EventTypeScorer.java (aggregate tags → score 31 event types)
+    │       └── computeNormalizedWeights() → scoreEventTypes()
+    │
+    ├──► ClusterDescriptionService.java (title + LLM description)
+    │       ├── Title: scored from EventTypeScorer (NOT LLM)
+    │       ├── Description: Ollama LLM (phi3:latest)
+    │       └── buildPrompt() → callOllama() → parseDescription()
+    │
+    └──► ClusterCacheService.java (save to .labeling-cache/clusters.json)
+            └── ThumbnailCacheService.java (generate JPEG thumbnails)
+```
+
+### Data Flow Per Cluster
+
+1. **Tag extraction** (LabelingService): Each photo → CLIP embedding → cosine similarity → top-K labels per category
+2. **Tag aggregation** (EventTypeScorer): Count tag occurrences across all photos → normalize by photo count → apply category multipliers
+3. **Event scoring** (EventTypeScorer): For each of 31 event types, sum `weighted_tag × indicator_importance`
+4. **Title generation** (ClusterDescriptionService): Apply title business rules (10% rule + >9.9 rule + selfie rule)
+5. **Description generation** (ClusterDescriptionService): Feed top 15 tags to LLM → parse 20-word description
+6. **Persistence** (ClusterCacheService): Serialize everything to JSON
 
 ---
 
 ## Processing Pipeline
 
-### 1. Photo Loading & Clustering
+### Step 1: Photo Loading & Clustering
 
-1. Scan folder for supported images (JPEG, PNG, HEIC/HEIF)
-2. Extract EXIF metadata (timestamp, GPS, camera info)
-3. Cluster photos by timestamp proximity (configurable gap: default 2 hours)
-4. Optional GPS-based splitting (configurable distance: default 5 km)
-5. Filter out clusters below minimum size (default 15 photos)
+1. Scan folder recursively for supported images (JPEG, PNG, GIF, BMP, WebP, TIFF, HEIC/HEIF)
+2. Extract EXIF metadata: `DateTimeOriginal` → `DateTimeDigitized` → `DateTime` → file modification time (fallback)
+3. Extract GPS coordinates (latitude, longitude) if available
+4. Sort photos by timestamp
+5. Cluster using Union-Find with time + GPS proximity:
+   - Two photos merge if time gap ≤ `maxGap` (default 2 hours)
+   - If both have GPS: also require distance ≤ `maxGeoDistanceKm` (default 5 km)
+   - If either lacks GPS: merge by time only
+6. Filter out clusters with fewer than `minPhotosPerCluster` (default 15) photos
+7. Sort clusters by start time, renumber sequentially (0, 1, 2, ...)
 
-### 2. Per-Photo Tagging (CLIP)
+### Step 2: Per-Photo Tagging (CLIP)
 
 For each photo in a cluster:
 
-1. **Load image** — HEIC files are converted via ImageMagick/ffmpeg/PowerShell BitmapDecoder
-2. **Generate global views** — center crop (80%) + fit-resize (224px) for CLIP input
-3. **Compute CLIP embedding** — 512-dimensional vector from ViT-B/32
-4. **Score against all labels** — cosine similarity between image embedding and 480 pre-computed text embeddings
-5. **Select top-K per category** — with configurable thresholds:
-   - `top_tags`: top 5, threshold 0.25
-   - `scenes`: top 5, threshold 0.24
-   - `objects`: top 12 (global) + crop-based detection, threshold 0.27
-   - `activities`: top 5, threshold 0.26
-   - `properties`: top 8, threshold 0.24
-6. **Crop-based object detection** — 12 overlapping crops for fine-grained object localization
-7. **Post-processing** — tag rules (derivation), synonym normalization, conflict resolution
+1. **Load image** — HEIC files converted via ImageMagick/ffmpeg/PowerShell BitmapDecoder
+2. **Generate global views** — center crop (80%) + fit-resize (224px)
+3. **Compute CLIP embedding** — average and normalize the two view embeddings → 512-dim vector
+4. **Score against all labels** — cosine similarity between image embedding and pre-computed text embeddings
+5. **Select top-K per category** with configurable thresholds (see Configuration section)
+6. **Crop-based object detection** — 12 overlapping crops, each scored independently, merged with global objects
+7. **Post-processing** — tag derivation rules, synonym normalization, conflict resolution
 8. **Quality & color analysis** — brightness, contrast, blur, sharpness, dominant colors
 
-### 3. Tag Post-Processing
+### Step 3: Tag Post-Processing
 
-Defined in `tag_rules.json`:
+Defined in `ontology/tag_rules.json`:
 
-- **Tag derivation rules**: e.g., if scene contains "forest" → add tag "nature"
-- **Synonym normalization**: e.g., "sailboat" → "boat", "automobile" → "car"
-- **Conflict resolution**: e.g., "indoor" vs "outdoor" — keep the higher-scoring one
+**Tag derivation rules** (if any tag in `whenAny` is detected, add `addTags`):
+- Forest/mountain/lake/beach/... → add `nature`, `travel`
+- Museum/art gallery/theater/... → add `culture`, `travel`
+- City street/downtown/skyline/... → add `city`, `travel`
+- Pizza/restaurant/cooking/eating/... → add `food`
+- Birthday party/wedding/fireworks/... → add `celebration`
+- Stadium/sports match/playing soccer/... → add `sports`
+- Dog/cat/horse/zoo/... → add `animals`
+- Office/meeting/presenting/... → add `work`
+- Person/group of people/selfie/... → add `people`
+- Airport/train station/hotel/... → add `travel`
 
-### 4. Event Type Scoring
+**Synonym normalization**: `automobile` → `car`, `cell phone` → `phone`, `canine` → `dog`, `feline` → `cat`, `beverage` → `drink`
 
-`EventTypeScorer.java` scores each cluster against 27 event types using **category-weighted normalized tag analysis**.
+**Conflict resolution** (mutually exclusive — keep highest score):
+- `indoor` vs `outdoor`
+- `daytime` vs `night`
+- `close-up` vs `wide shot`
+- `sunny` vs `rainy` vs `snowy` vs `foggy` vs `cloudy`
 
-#### Tag Weight Normalization
+### Step 4: Event Type Scoring
 
-For each tag detected across the cluster:
+`EventTypeScorer.java` scores each cluster against **31 event types** using category-weighted normalized tag analysis.
+
+#### 4a. Tag Weight Normalization
+
+For each tag detected across all photos in the cluster:
 
 ```
 raw_weight = (number of photos containing the tag) / (total photos in cluster)
 ```
 
-This gives a value between 0.0 and 1.0 representing the tag's prevalence.
+This gives a value between 0.0 and 1.0 representing the tag's prevalence, **normalized by cluster size** so scores are comparable across clusters of different sizes.
 
-#### Category Multipliers
+#### 4b. Category Multipliers
 
 Each tag category has a different multiplier reflecting its importance for event classification:
 
@@ -128,88 +198,77 @@ Each tag category has a different multiplier reflecting its importance for event
 | **Objects** (≥ 60% prevalence) | 2.0× | Dominant objects are strong signals |
 | **Properties** | 0.0× | Excluded entirely (indoor/outdoor, day/night add no event signal) |
 
-#### Weighted Tag Calculation
+#### 4c. Weighted Tag Calculation
 
 ```
 weighted_value = raw_weight × category_multiplier
 ```
 
-If a tag appears in multiple categories (e.g., "food" as both a top_tag and an object), only the **highest weighted value** is kept (deduplication via `Math::max`).
+If a tag appears in multiple categories (e.g., "mountain" as both a scene and an object), only the **highest weighted value** is kept (deduplication via `Math::max`).
 
-#### Object Dominance Threshold
+#### 4d. Event Type Scoring Formula
 
-Objects are treated differently based on prevalence:
-- **Below 60%**: multiplied by 0.3× (mostly noise — random objects in background)
-- **At or above 60%**: multiplied by 2.0× (dominant objects that define the cluster)
-
-#### Meal-Context Business Rule
-
-Meal activities (`having dinner`, `having lunch`, `having breakfast`) are **zeroed out** unless at least one food-context tag is present in the cluster. Food-context tags include: `restaurant`, `cafe`, `bar`, `food`, `cooking`, `eating`, `drinking`, `dining`, `pizza`, `sushi`, etc.
-
-This prevents clusters of, e.g., sunset photos from being labeled "Dinner & Dining Out" just because CLIP detected a vague "having dinner" activity.
-
-#### Event Type Scoring Formula
-
-Each event type has a set of **indicator tags** with **importance weights** (1.0–3.0):
+Each event type has a set of **indicator tags** with **importance weights** (1.0–3.5):
 
 ```
 event_score = Σ (weighted_tag_value × indicator_importance)
 ```
 
-The cluster title is **always** the #1 scored event type — no LLM override.
+Typical score range: **0–30** (depends on how many indicator tags match and their prevalence).
 
-#### 27 Event Types
+#### 4e. Business Rules Applied During Scoring
 
-| # | Event Type | Key Indicators |
+**Meal-Context Rule**: Meal activities (`having dinner`, `having lunch`, `having breakfast`) are zeroed out unless at least one food-context tag exists in the cluster. Food-context tags: `restaurant`, `cafe`, `bar`, `bakery`, `kitchen`, `dining room`, `food`, `cooking`, `eating`, `drinking`, `dining`, `dining out`, `pizza`, `sushi`, `burger`, `sandwich`, `pasta`, `salad`, `steak`.
+
+**Picnic Rule**: The `picnic` tag weight is zeroed out unless at least one photo has BOTH a food tag AND an outdoor tag simultaneously.
+
+**Cross-Suppression Rules** (reduce Nature/Hiking score when competing types are present):
+- If **bicycle** tags appear in ≥25% of photos → reduce Nature/Hiking score by 30%
+- If **camping** tags appear in ≥25% of photos → reduce Nature/Hiking score by 30%
+- Both can stack (cumulative suppression)
+
+**Document Dominance Rule**: If document-related tags appear in ≥70% of photos → force "Documents" to the top score (max score + 10).
+
+#### 4f. Cross-Suppression Tag Sets
+
+| Rule | Tags | Threshold |
 |---|---|---|
-| 1 | Wedding/Engagement | wedding ceremony, bride, groom, bouquet |
-| 2 | Anniversary/Birthdays | birthday cake, balloon, gift, celebrating |
-| 3 | Graduations | graduation cap, diploma, campus |
-| 4 | Baby Showers/Gender Reveal | baby shower, gender reveal, balloon |
-| 5 | Family Moments | baby, child, family gathering, playground |
-| 6 | Parties | dancing, nightclub, bar, cocktail |
-| 7 | Dinner & Dining Out | restaurant, eating, dining out, barbecue |
-| 8 | Baby Album | baby, nursery, stroller |
-| 9 | School Events | school, classroom, campus |
-| 10 | City Tours | sightseeing, city street, downtown, landmark |
-| 11 | Nature/Hiking | hiking, trail, forest, mountain |
-| 12 | Beach & Seaside Trip | beach, ocean, sand, swimming |
-| 13 | Mountain & Ski Trips | skiing, snowboarding, ski resort |
-| 14 | Adventure & Exploration | exploring, canyon, cliff, waterfall |
-| 15 | Camping & Picnic | camping, picnic, tent, campfire |
-| 16 | Bicycle Tour | cycling, bicycle, riding a bike |
-| 17 | Shopping Trip | shopping, mall, store, market |
-| 18 | Cultural Exploration | museum, monument, cathedral, art gallery |
-| 19 | Cruise & Boat Trips | boat, ship, cruise ship, harbor |
-| 20 | Music Concerts/Festivals | concert, stage, musical instrument |
-| 21 | Theater/Shows | theater, opera house, performance |
-| 22 | Carnival | carnival, parade, masquerade, costume |
-| 23 | Fashion Shows & Exhibitions | fashion show, runway, exhibition |
-| 24 | Sports | stadium, playing soccer, gym, running |
-| 25 | Gaming/Esports | gaming, video game, controller |
-| 26 | Workshops/Classes | workshop, classroom, whiteboard |
-| 27 | Car Events/Motorsport | car show, motorsport, race track |
-| 28 | Work Events/Conferences | conference room, presenting, meeting |
-| 29 | Home/Renovations | home interior, renovating, tools, furniture |
+| **Bicycle** | bicycle, cycling, riding a bike, bicycle helmet | ≥25% of photos |
+| **Camping** | tent, campsite, campfire, camping, sleeping bag, caravan, glamping | ≥25% of photos |
+| **Document** | document, paper, notebook, whiteboard, screenshot | ≥70% of photos |
+| **Home Interior** | home interior, living room, bedroom, bathroom, kitchen, balcony, home, house | ≥65% of photos |
 
-### 5. LLM Description Generation
+### Step 5: Album Title Generation
 
-`ClusterDescriptionService.java` generates a concise album description using a local Ollama LLM.
+The cluster title is generated by `ClusterDescriptionService.java` using **three layered rules** (no LLM involvement):
 
-#### Title Selection
+#### Rule 1: 10% Threshold Rule
+From the top 5 event type scores, include all event types whose score is within 10% of the highest score.
 
-The cluster title is **always** the #1 scored event type. The LLM does **not** choose or override the title.
+```
+threshold = top_score × 0.90
+Include all from top-5 where score >= threshold AND score > 0
+```
+
+#### Rule 2: High Score Rule (>9.9)
+From ALL 31 event type scores, include any event type scoring **≥ 9.9**, regardless of whether it's in the top 5 or within 10% of the top.
+
+#### Rule 3: Selfie Rule
+If ≥60% of photos in the cluster have the `selfie` property tag → append "Selfies" to the title.
+
+**Title format**: Multiple names are joined with ` / ` separator.
+Example: `"Sharing food / Wedding"`, `"Adventure / Nature/Hiking / Selfies"`
+
+### Step 6: LLM Description Generation
+
+`ClusterDescriptionService.java` generates a concise description using a local Ollama LLM. The LLM does **NOT** choose or override the title.
 
 #### Prompt Construction
 
-The LLM receives a structured prompt containing:
-- **Cluster context**: photo count, date range
-- **Event type**: the assigned title + top 2 runner-up event types with scores
-- **Dominant activities**: all activities above 15% prevalence
-- **Dominant top-level tags**: all tags above 20% prevalence
-- **Dominant objects**: only objects appearing in ≥60% of photos
-- **Scene context**: top scenes above 20% prevalence
-- **Properties are excluded** — not shown to the LLM at all
+The LLM receives:
+- **Cluster context**: photo count, date range, midpoint time with time-of-day label
+- **Top 15 dominant tags**: merged from all categories EXCEPT properties, sorted by occurrence count, with percentages
+- **Strict instructions**: factual only, no hallucination, no poetry, 20 words max, only reference tags in the list
 
 #### LLM Configuration
 
@@ -220,100 +279,218 @@ The LLM receives a structured prompt containing:
 | Temperature | 0.3 (low creativity, factual) |
 | `num_predict` | 100 tokens max |
 | Timeout | 60 seconds |
-| Output format | `DESCRIPTION: <20-word-max description>` |
+| Output format | `DESCRIPTION: <20-word-max factual description>` |
 
-### 6. Cluster Persistence & Thumbnail Caching
+#### Known Limitation
+
+The LLM description tends to "dream" — it creates narratives and imagines situations not fully supported by the tags. For example, it may describe "friends celebrating at a restaurant" when the tags only show food and people. This is a known limitation for future improvement. The album **title** (scored, not LLM-generated) is accurate.
+
+### Step 7: Cluster Persistence & Thumbnail Caching
 
 After processing, all data is saved to `.labeling-cache/` inside the photo folder:
 
 ```
 <photo-folder>/
 ├── .labeling-cache/
-│   ├── clusters.json          # All cluster data (structure, scores, descriptions, per-photo metadata)
+│   ├── clusters.json          # All cluster data (scores, descriptions, per-photo metadata)
 │   └── thumbnails/            # Pre-generated 200px JPEG thumbnails
 │       ├── 20240409_122927.jpg
-│       ├── 20240409_122933.jpg
 │       └── ...
 ```
 
-#### clusters.json Structure
+#### Partial Cache Reload
 
-```json
-{
-  "version": "v2",
-  "folderPath": "/path/to/photos",
-  "createdAt": "2026-02-18T21:00:00",
-  "clusterCount": 50,
-  "totalPhotos": 1200,
-  "clusterSettings": { "timeGapHours": 2, "geoDistanceKm": 5, "minPhotos": 15 },
-  "clusters": [
-    {
-      "id": 1,
-      "label": "City Tours",
-      "description": "Walking through historic streets and visiting landmarks in the old town.",
-      "startTime": "2024-04-09T12:29:27",
-      "endTime": "2024-04-09T13:51:43",
-      "eventTypeScores": { "City Tours": 4.52, "Cultural Exploration": 3.1 },
-      "normalizedTagWeights": { "city": 0.85, "sightseeing": 0.6 },
-      "photos": [
-        {
-          "fileName": "20240409_122927.heic",
-          "relativePath": "20240409_122927.heic",
-          "timestamp": "2024-04-09T12:29:27",
-          "latitude": 52.37, "longitude": 4.89,
-          "thumbnailFile": "20240409_122927.jpg",
-          "metadata": {
-            "topTags": [{"label": "city", "group": "top_tags", "score": 0.35}],
-            "scenes": [...], "objects": [...], "activities": [...], "properties": [...]
-          }
-        }
-      ]
-    }
-  ]
-}
-```
-
-#### Reload Flow
-
-1. User selects a folder
-2. If `.labeling-cache/clusters.json` exists → prompt: "Load Cache" or "Reprocess"
-3. **Load Cache**: instantly reconstructs all clusters with tags, scores, descriptions — no CLIP model needed
-4. **Reprocess**: normal pipeline (CLIP + LLM)
-5. Thumbnails load from `.labeling-cache/thumbnails/` (instant JPEG read vs slow HEIC conversion)
+When loading from cache:
+1. Per-photo tags/metadata are **preserved** (no re-extraction needed)
+2. Cluster `label`, `description`, `eventTypeScores`, `normalizedTagWeights`, and `processingReport` are **cleared**
+3. "Run Sequence" button is enabled immediately (no CLIP model initialization needed)
+4. On "Run Sequence": tag extraction is **skipped** for photos that already have metadata; only scoring + title + LLM description are recomputed
+5. This allows rapid iteration on scoring rules without re-running the expensive CLIP pipeline
 
 ---
 
-## Ontology
+## Complete Event Type Definitions (31 Types)
 
-### labels_v1.json
+Each event type has indicator tags with importance weights (1.0–3.5). Higher importance = stronger signal.
 
-Defines 480 labels across 5 groups:
+### 1. Wedding
+`wedding ceremony` (3.0), `wedding reception` (3.0), `wedding ring` (2.5), `wedding dress` (2.5), `bride` (2.5), `groom` (2.5), `bouquet` (1.5), `wedding venue` (2.0), `banquet hall` (1.5), `engagement ring` (2.5), `celebration` (1.0), `toasting` (1.0), `flowers bouquet` (1.0)
 
-| Group | Count | Examples |
+### 2. Anniversaries
+`birthday party` (3.0), `birthday cake` (3.0), `cake candles` (2.5), `candle` (1.5), `balloon` (2.0), `gift` (1.5), `celebrating` (1.5), `cake` (1.5), `party decorations` (2.0), `celebration` (1.0), `toasting` (1.0)
+
+### 3. Graduations
+`graduation ceremony` (3.0), `graduation cap` (3.0), `diploma` (2.5), `academic gown` (2.5), `campus` (1.5), `school` (1.5), `celebration` (1.0), `group photo` (1.0)
+
+### 4. Baby
+`baby` (3.0), `child` (3.0), `baby shower` (2.5), `gender reveal` (2.5), `stroller` (2.5), `toddler` (3.0), `infant` (3.0), `nursery` (2.0), `diaper` (2.0), `pacifier` (2.0), `crib` (2.0), `playground` (1.5)
+
+### 5. Celebration
+`celebration` (3.0), `decorating` (3.0), `party decorations` (3.0), `balloon` (2.5), `gift` (2.5), `cake` (2.5), `candle` (2.0), `confetti` (2.5), `festive` (2.5), `tree` (1.5), `wreath` (2.0), `garland` (2.0), `fireworks` (2.5), `banner` (2.0), `ribbon` (1.5)
+
+### 6. Family time
+`baby` (2.0), `child` (2.0), `family gathering` (2.5), `family` (2.0), `group photo` (1.5), `home interior` (1.5), `living room` (1.5), `garden` (1.0), `park` (1.0), `playground` (1.5), `playing with pets` (1.5), `stroller` (1.5), `people` (1.0)
+
+### 7. Parties
+`dancing` (2.5), `nightclub` (2.5), `bar` (2.0), `party decorations` (2.0), `balloon` (1.5), `celebrating` (1.5), `toasting` (1.5), `cocktail` (1.5), `beer` (1.0), `wine` (1.0), `night` (1.0), `crowd` (1.0), `music` (1.0), `dj` (1.5)
+
+### 8. Sharing food
+`having dinner` (3.0), `having lunch` (2.5), `having breakfast` (2.0), `dining out` (3.0), `restaurant` (3.0), `cafe` (2.5), `bar` (2.0), `eating` (2.5), `drinking` (2.0), `cooking` (2.0), `barbecue` (2.5), `food` (2.0), `dining` (2.0), `dining room` (2.0), `kitchen` (1.5), `bakery` (1.5), `cocktail` (1.5), `wine` (1.5), `beer` (1.5), `menu` (1.5), `table` (1.0)
+
+### 9. School Events
+`school` (3.0), `classroom` (2.5), `campus` (2.0), `school play` (2.5), `school sports` (2.0), `graduation ceremony` (1.5), `graduation cap` (1.5), `library` (1.0), `studying` (1.0), `child` (1.0)
+
+### 10. City Tour
+`visiting a city` (3.0), `sightseeing` (2.5), `city street` (2.5), `downtown` (2.5), `city skyline` (2.0), `city` (2.0), `urban` (2.0), `street` (1.5), `bridge` (1.5), `plaza` (1.5), `market` (1.5), `skyscraper` (1.5), `subway station` (1.0), `landmark` (2.0)
+
+### 11. Nature/Hiking
+`hiking` (3.0), `trail` (2.5), `forest` (2.5), `woods` (2.0), `mountain` (2.0), `valley` (2.0), `lake` (1.5), `river` (1.5), `waterfall` (2.0), `countryside` (1.5), `meadow` (1.5), `nature` (2.0), `natural setting` (1.5), `mountainous` (1.5), `forest setting` (1.5)
+
+### 12. Beach
+`beach` (3.0), `ocean` (2.5), `sea` (2.5), `coast` (2.0), `sand` (2.0), `seaside` (2.5), `swimming` (1.5), `going to the beach` (2.5), `beach setting` (2.0), `waterfront` (1.5), `surfing` (2.0), `sunbathing` (1.5), `swimsuit` (1.5)
+
+### 13. Mountain/ski
+`ski resort` (3.0), `skiing` (3.0), `snowboarding` (3.0), `snowy landscape` (2.5), `mountain` (2.0), `mountain cabin` (2.0), `skis` (2.5), `snowboard` (2.5), `snow` (2.0), `mountainous` (1.5), `cold weather` (1.5), `cable car` (2.0), `chairlift` (2.0)
+
+### 14. Adventure
+`exploring` (3.0), `adventure` (2.5), `canyon` (2.5), `cliff` (2.5), `waterfall` (2.0), `cave` (2.0), `rock` (1.5), `trail` (2.0), `hiking` (1.5), `mountain` (1.5), `forest` (1.5), `nature` (1.5), `outdoor` (1.0), `backpack` (1.5), `sightseeing` (1.0)
+
+### 15. Camping
+`camping` (3.5), `campsite` (3.0), `tent` (3.0), `campfire` (3.0), `sleeping bag` (2.5), `caravan` (2.5), `glamping` (3.0), `outdoor` (1.5), `meadow` (1.5), `countryside` (1.5), `nature` (1.5), `forest` (1.5), `relaxing` (1.0), `barbecue` (1.5), `blanket` (1.0)
+
+### 16. Cycling
+`cycling` (3.5), `riding a bike` (3.5), `bicycle` (3.5), `bicycle helmet` (2.5), `helmet` (1.5), `trail` (2.0), `road` (2.0), `highway` (1.5), `countryside` (1.5), `nature` (1.0), `outdoor` (1.5), `sports` (1.5), `backpack` (1.0)
+
+### 17. Shopping Trip
+`shopping` (3.0), `shopping mall` (2.5), `store` (2.5), `supermarket` (2.0), `market` (2.0), `bookstore` (1.5), `bag` (1.5), `handbag` (1.5), `city` (1.0), `urban` (1.0)
+
+### 18. Cultural hike
+`museum` (3.0), `art gallery` (2.5), `museum visit` (2.5), `art exhibition` (2.5), `monument` (2.5), `historic site` (2.5), `cathedral` (2.0), `temple` (2.0), `mosque` (2.0), `church` (1.5), `castle` (2.0), `palace` (2.0), `ruins` (2.0), `painting` (1.5), `sculpture` (1.5), `culture` (2.0), `visiting a monument` (2.0), `artistic` (1.0)
+
+### 19. Boat Trips
+`boat trip` (3.0), `boat` (2.5), `ship` (2.5), `cruise ship` (3.0), `harbor` (2.0), `marina` (2.0), `boat dock` (2.0), `ocean` (1.5), `sea` (1.5), `waterfront` (1.5), `sailing` (2.5), `ferry` (2.0), `port` (1.5), `pier` (1.5)
+
+### 20. Music time
+`concert` (3.0), `festival` (2.5), `concert hall` (2.0), `stage` (2.5), `performing on stage` (2.5), `playing music` (2.0), `singing` (2.0), `dancing` (1.5), `musical instrument` (2.0), `guitar` (1.5), `drum` (1.5), `microphone` (2.0), `crowd` (1.5), `band` (2.0), `dj` (2.0), `festival grounds` (2.0), `music` (2.0)
+
+### 21. Theater/Shows
+`theater` (3.0), `opera house` (2.5), `performing on stage` (2.5), `stage` (2.0), `cinema` (1.5), `costume` (2.0), `performance` (2.0), `drama` (1.5), `curtain` (1.5), `audience` (1.5)
+
+### 22. Carnival
+`carnival` (3.0), `parade` (3.0), `masquerade` (2.5), `costume` (2.5), `mask` (2.5), `float` (2.0), `festival grounds` (1.5), `fair` (2.0), `amusement park` (2.0), `fireworks` (1.5), `crowd` (1.0), `colorful` (1.0), `celebration` (1.0)
+
+### 23. Fashion
+`fashion show` (3.0), `runway` (3.0), `exhibition` (2.5), `art exhibition` (2.0), `art gallery` (1.5), `modeling` (2.5), `dress` (1.5), `fashion` (2.0), `spotlight` (1.5), `stage` (1.0)
+
+### 24. Sports
+`sports match` (3.0), `race event` (2.5), `stadium` (2.5), `sports field` (2.0), `playing soccer` (2.5), `playing basketball` (2.5), `playing tennis` (2.5), `playing volleyball` (2.0), `working out` (2.0), `running` (2.0), `jogging` (1.5), `swimming` (1.5), `yoga` (1.5), `gym` (2.0), `soccer ball` (2.0), `basketball` (2.0), `tennis racket` (2.0), `sports jersey` (2.0), `trophy` (1.5), `sports` (2.0)
+
+### 25. Gaming
+`gaming` (3.0), `esports` (3.0), `video game` (2.5), `gaming setup` (2.5), `controller` (2.0), `headphones` (1.5), `monitor` (2.0), `laptop` (1.0), `tv` (1.0)
+
+### 26. Workshops
+`presenting` (2.5), `meeting` (2.0), `classroom` (2.5), `studying` (2.0), `workshop` (2.5), `whiteboard` (2.5), `lecture hall` (2.5), `library` (1.5), `working on laptop` (1.5), `conference room` (2.0), `work` (1.5), `book` (1.0)
+
+### 27. Motorsport
+`car show` (3.0), `motorsport` (3.0), `race event` (2.5), `race track` (2.5), `racing` (2.5), `sports car` (2.5), `car` (2.0), `motorcycle` (2.0), `driving` (1.5), `highway` (1.0)
+
+### 28. Work Events
+`conference room` (2.5), `presenting` (2.5), `meeting` (2.5), `office` (2.0), `coworking space` (2.0), `working on laptop` (1.5), `whiteboard` (2.0), `lecture hall` (1.5), `badge` (2.0), `podium` (2.0), `name tag` (2.0), `work` (1.5)
+
+### 29. Drinks
+`drinking` (3.0), `cocktail` (3.0), `wine` (2.5), `beer` (2.5), `bar` (3.0), `nightclub` (2.0), `toasting` (2.5), `pub` (2.5), `bottle` (1.5), `glass` (1.5), `night` (1.0)
+
+### 30. Documents
+`document` (3.5), `paper` (3.0), `notebook` (3.0), `whiteboard` (3.0), `screenshot` (2.5), `taking notes` (2.0), `documenting` (2.0), `studying` (1.0)
+
+### 31. Hotel stays
+`hotel` (3.5), `hotel room` (3.5), `hotel lobby` (3.0), `resort` (3.0), `lobby` (2.0), `glamping` (2.5), `bed` (2.0), `room key` (2.0), `towel` (1.5), `swimming pool` (1.5), `balcony` (1.5), `spa` (1.5), `bedroom` (1.5), `bathroom` (1.0)
+
+---
+
+## Complete Tag Ontology
+
+### top_tags (10 labels)
+`nature`, `culture`, `city`, `sports`, `food`, `celebration`, `travel`, `people`, `work`, `animals`
+
+### scenes (93 labels)
+`street`, `city street`, `downtown`, `residential neighborhood`, `suburb`, `old town`, `city skyline`, `bridge`, `square`, `plaza`, `market`, `alley`, `park`, `garden`, `playground`, `zoo`, `botanical garden`, `forest`, `woods`, `jungle`, `rainforest`, `mountain`, `hill`, `valley`, `lake`, `river`, `waterfall`, `ocean`, `sea`, `coast`, `beach`, `cliff`, `countryside`, `farm`, `field`, `meadow`, `desert`, `canyon`, `snowy landscape`, `ski resort`, `trail`, `campsite`, `stadium`, `sports field`, `gym`, `swimming pool`, `tennis court`, `basketball court`, `restaurant`, `cafe`, `bar`, `bakery`, `kitchen`, `dining room`, `museum`, `art gallery`, `theater`, `concert hall`, `opera house`, `cinema`, `church`, `cathedral`, `temple`, `mosque`, `synagogue`, `castle`, `palace`, `monument`, `ruins`, `historic site`, `airport`, `train station`, `subway station`, `bus stop`, `hotel`, `lobby`, `office`, `coworking space`, `classroom`, `library`, `shopping mall`, `store`, `supermarket`, `bookstore`, `home interior`, `living room`, `bedroom`, `bathroom`, `balcony`, `workshop`, `factory`, `construction site`, `warehouse`, `hospital`, `clinic`, `pharmacy`, `conference room`, `wedding venue`, `banquet hall`, `festival grounds`, `fair`, `amusement park`, `road`, `highway`, `parking lot`, `harbor`, `marina`, `boat dock`, `mountain cabin`, `village`, `town square`
+
+### objects (120 labels)
+`person`, `baby`, `child`, `man`, `woman`, `group of people`, `crowd`, `dog`, `cat`, `horse`, `bird`, `duck`, `swan`, `cow`, `sheep`, `goat`, `car`, `truck`, `bus`, `train`, `tram`, `subway`, `airplane`, `boat`, `ship`, `bicycle`, `motorcycle`, `scooter`, `skateboard`, `building`, `house`, `apartment building`, `skyscraper`, `tower`, `bridge`, `road`, `street sign`, `traffic light`, `crosswalk`, `tree`, `flower`, `grass`, `mountain`, `rock`, `sand`, `snow`, `water`, `bench`, `fountain`, `statue`, `phone`, `smartphone`, `camera`, `laptop`, `tablet`, `headphones`, `book`, `newspaper`, `bag`, `backpack`, `suitcase`, `handbag`, `wallet`, `hat`, `cap`, `sunglasses`, `scarf`, `jacket`, `coat`, `dress`, `suit`, `shoes`, `sneakers`, `boots`, `watch`, `jewelry`, `bottle`, `cup`, `glass`, `mug`, `plate`, `bowl`, `fork`, `knife`, `spoon`, `coffee`, `tea`, `beer`, `wine`, `cocktail`, `pizza`, `burger`, `sandwich`, `pasta`, `salad`, `steak`, `sushi`, `cake`, `bread`, `croissant`, `ice cream`, `fruit`, `apple`, `banana`, `vegetables`, `flag`, `balloon`, `gift`, `candle`, `fireworks`, `musical instrument`, `guitar`, `piano`, `drum`, `microphone`, `stage`, `speaker`, `spotlight`, `soccer ball`, `basketball`, `tennis racket`, `baseball bat`, `skis`, `snowboard`, `helmet`, `tent`, `campfire`, `map`, `passport`, `menu`, `sign`, `poster`, `painting`, `sculpture`, `flowers bouquet`, `chair`, `table`, `sofa`, `bed`, `window`, `door`, `mirror`, `tv`, `monitor`, `food tray`, `bicycle helmet`, `stroller`, `umbrella`, `camera tripod`, `pet leash`, `cake candles`, `wedding ring`, `bouquet`, `graduation cap`, `sports jersey`, `trophy`
+
+### activities (56 labels)
+`walking`, `running`, `jogging`, `hiking`, `cycling`, `skiing`, `snowboarding`, `swimming`, `playing soccer`, `playing basketball`, `playing tennis`, `playing volleyball`, `working out`, `yoga`, `dancing`, `singing`, `playing music`, `performing on stage`, `eating`, `drinking`, `cooking`, `baking`, `having dinner`, `having lunch`, `having breakfast`, `shopping`, `sightseeing`, `taking photos`, `traveling`, `camping`, `picnic`, `studying`, `reading`, `working on laptop`, `meeting`, `presenting`, `driving`, `riding a bike`, `riding a train`, `flying`, `wedding ceremony`, `wedding reception`, `birthday party`, `celebrating`, `toasting`, `graduation ceremony`, `concert`, `festival`, `parade`, `sports match`, `race event`, `museum visit`, `art exhibition`, `going to the beach`, `boat trip`, `visiting a city`, `visiting a monument`, `playing with pets`
+
+### properties (42 labels)
+`indoor`, `outdoor`, `daytime`, `night`, `sunset`, `sunrise`, `golden hour`, `rainy`, `snowy`, `foggy`, `cloudy`, `sunny`, `portrait`, `landscape`, `close-up`, `wide shot`, `macro`, `selfie`, `group photo`, `crowd`, `empty scene`, `motion blur`, `sharp`, `blurry`, `low light`, `flash photo`, `formal`, `casual`, `urban`, `rural`, `natural setting`, `waterfront`, `mountainous`, `forest setting`, `beach setting`, `cute`, `romantic`, `dramatic lighting`, `high contrast`, `low contrast`, `colorful`, `monochrome`, `black and white`, `text visible`, `signage`, `artistic`, `documentary`, `front view`, `aerial view`
+
+---
+
+## Configuration
+
+### Cluster Settings (GUI)
+
+| Setting | Default | Description |
 |---|---|---|
-| `top_tags` | ~17 | nature, culture, city, sports, food, celebration, people, adventure, dining |
-| `scenes` | ~128 | street, park, beach, restaurant, museum, forest, mountain, stadium |
-| `objects` | ~195 | person, car, dog, building, bicycle, camera, food items |
-| `activities` | ~84 | walking, eating, celebrating, hiking, cycling, dining out, exploring |
-| `properties` | ~56 | indoor, outdoor, daytime, nighttime, portrait, landscape, colorful |
+| Time gap | 2 hours | Max time between consecutive photos in same cluster |
+| Geo distance | 5 km | Max GPS distance for cluster splitting (Haversine formula) |
+| Min photos | 15 | Minimum photos per cluster (smaller clusters are discarded) |
 
-### tag_rules.json
+### Label Thresholds (GUI)
 
-Defines post-processing rules:
+| Category | Default Threshold | Top-K | Description |
+|---|---|---|---|
+| Top tags | 0.25 | 5 | Minimum cosine similarity for top-level tags |
+| Scenes | 0.24 | 5 | Minimum cosine similarity for scene labels |
+| Objects | 0.27 | 12 | Minimum cosine similarity for object labels |
+| Activities | 0.26 | 5 | Minimum cosine similarity for activity labels |
+| Properties | 0.24 | 8 | Minimum cosine similarity for property labels |
 
-- **Derivation rules**: scene/object evidence → derived top tags
-  - e.g., `forest` scene → add `nature` tag
-  - e.g., `restaurant` scene + `eating` activity → add `food` tag
-- **Synonym normalization**: canonical form mapping
-  - e.g., `sailboat` → `boat`, `automobile` → `car`
-- **Conflict resolution**: mutually exclusive tag groups
-  - e.g., `indoor` vs `outdoor` — keep higher score
+### Scoring Parameters (Code)
 
-### prompts_v1.json
+| Parameter | Value | Location |
+|---|---|---|
+| Activity multiplier | 3.0× | `EventTypeScorer.WEIGHT_ACTIVITIES` |
+| Top-tags multiplier | 2.0× | `EventTypeScorer.WEIGHT_TOP_TAGS` |
+| Scene multiplier | 1.5× | `EventTypeScorer.WEIGHT_SCENES` |
+| Object multiplier (low) | 0.3× | `EventTypeScorer.WEIGHT_OBJECTS_LOW` |
+| Object multiplier (high) | 2.0× | `EventTypeScorer.WEIGHT_OBJECTS_HIGH` |
+| Object dominance threshold | 60% | `EventTypeScorer.OBJECT_DOMINANCE_THRESHOLD` |
+| Properties multiplier | 0.0× | `EventTypeScorer.WEIGHT_PROPERTIES` |
+| Cross-suppression factor | 30% | `EventTypeScorer.CROSS_SUPPRESSION_FACTOR` |
+| Cross-suppression threshold | 25% | `EventTypeScorer.CROSS_SUPPRESSION_THRESHOLD` |
+| Document dominance threshold | 70% | `EventTypeScorer.DOCUMENT_DOMINANCE_THRESHOLD` |
+| Home interior dominance threshold | 65% | `EventTypeScorer.HOME_DOMINANCE_THRESHOLD` |
 
-Prompt templates for CLIP text encoding (prompt ensembling):
-- Multiple phrasings per label for robust similarity scoring
-- e.g., for "beach": `["a photo of a beach", "a picture taken at the beach", "a beach scene"]`
+### Title Rule Parameters (Code)
+
+| Parameter | Value | Location |
+|---|---|---|
+| 10% threshold | top_score × 0.90 | `ClusterDescriptionService.describeCluster` |
+| High score inclusion | ≥ 9.9 | `ClusterDescriptionService.describeCluster` |
+| Selfie ratio threshold | ≥ 60% | `ClusterDescriptionService.describeCluster` |
+
+### LLM Parameters (Code)
+
+| Parameter | Value | Location |
+|---|---|---|
+| Model | `phi3:latest` | `ClusterDescriptionService.DEFAULT_MODEL` |
+| API URL | `http://localhost:11434/api/generate` | `ClusterDescriptionService.OLLAMA_URL` |
+| Temperature | 0.3 | `ClusterDescriptionService.callOllama` |
+| Max tokens | 100 | `ClusterDescriptionService.callOllama` |
+| Timeout | 60,000 ms | `ClusterDescriptionService.TIMEOUT_MS` |
+| Top tags fed to LLM | 15 | `ClusterDescriptionService.buildPrompt` |
+| Max description words | 20 | `ClusterDescriptionService.parseDescription` |
+
+### UI Parameters (Code)
+
+| Parameter | Value | Location |
+|---|---|---|
+| Tooltip show delay | 200 ms | `ClusterListCell.updateItem` |
+| Tooltip show duration | 15 seconds | `ClusterListCell.updateItem` |
+| Tooltip hide delay | 200 ms | `ClusterListCell.updateItem` |
+| Score display locale | US (dot decimal) | `MainController` report formatting |
 
 ---
 
@@ -321,21 +498,22 @@ Prompt templates for CLIP text encoding (prompt ensembling):
 
 ### First Run (Full Processing)
 
-1. Launch the application: `mvn javafx:run`
+1. Launch: `mvn javafx:run`
 2. Select a folder containing photos
 3. Photos are automatically clustered by timestamp
 4. Adjust thresholds and cluster settings (optional)
 5. Click **"Run Sequence"** to process all clusters
-6. Each cluster gets: per-photo tags → event type scoring → LLM description
+6. Each cluster gets: per-photo CLIP tags → event type scoring → LLM description
 7. After completion, all data is saved to `.labeling-cache/`
 
-### Subsequent Runs (Instant Reload)
+### Subsequent Runs (Instant Reload + Rescore)
 
 1. Select the same folder
 2. Click **"Load Cache"** when prompted
-3. All clusters load instantly with tags, scores, and descriptions
-4. Thumbnails load from cache (no HEIC conversion)
-5. Click on any cluster to browse photos with their tags
+3. All clusters load instantly with per-photo tags preserved
+4. Titles/descriptions/scores are cleared (ready for rescore)
+5. Click **"Run Sequence"** — tag extraction is skipped, only scoring + LLM runs
+6. This allows rapid iteration on scoring rules
 
 ### Single Cluster Processing
 
@@ -366,54 +544,46 @@ mvn javafx:run
 
 ## Generating Text Embeddings (Offline)
 
-After modifying `labels_v1.json` or `prompts_v1.json`:
+After modifying `ontology/labels_v1.json` or `ontology/prompts_v1.json`:
 
 ```bash
-python generate_text_embeddings.py
+cd offline
+python build_text_embeddings.py
 ```
 
 This generates `embeddings_v1.bin` (float16) and `index_v1.json` in `src/main/resources/embeddings/`.
 
 ---
 
-## Configuration
-
-### Cluster Settings (GUI)
-
-| Setting | Default | Description |
-|---|---|---|
-| Time gap | 2 hours | Max time between photos in same cluster |
-| Geo distance | 5 km | Max GPS distance for cluster splitting |
-| Min photos | 15 | Minimum photos per cluster |
-
-### Label Thresholds (GUI)
-
-| Category | Default | Description |
-|---|---|---|
-| Top tags | 0.25 | Minimum cosine similarity for top-level tags |
-| Scenes | 0.24 | Minimum cosine similarity for scene labels |
-| Objects | 0.27 | Minimum cosine similarity for object labels |
-| Activities | 0.26 | Minimum cosine similarity for activity labels |
-| Properties | 0.24 | Minimum cosine similarity for property labels |
-
----
-
 ## Version History
 
-### v2 (current) — `stable-v2-cluster-labeling`
+### v3 (current) — `stable-v1`
+
+- **31 event types** (added Celebration, Drinks, Hotel stays; removed Daily Life, Home Renovations, Baby Showers; renamed Baby to focus on child-specific tags only)
+- **Multi-name album titles**: 10% threshold rule + >9.9 high-score rule + selfie detection rule
+- **Selfie business rule**: if ≥60% of photos have `selfie` property tag → "Selfies" added to title
+- **Celebration event type**: captures decoration, gift, cake, confetti, fireworks (separated from Baby)
+- **Baby event type refined**: only baby/child/toddler/infant-specific tags (no more decoration/celebration overlap)
+- **LLM prompt rewrite**: feeds top 15 dominant tags with occurrence counts (excluding properties) instead of event type names
+- **Partial cache reload**: on cache load, per-photo tags preserved but scores/titles/descriptions cleared for recomputation
+- **Score display fix**: uses Locale.US for dot decimal separator (was showing comma on European locales, making 15.235 look like 15,235)
+- **Tooltip duration**: 15 seconds (was fraction of a second)
+- **Processing report cleared on cache load**: prevents stale score display
+- **Cross-suppression**: bicycle and camping tags suppress Nature/Hiking by 30% each
+- **Document dominance**: ≥70% document tags forces "Documents" to top
+- **Meal-context rule**: meal activities zeroed without food context
+- **Picnic rule**: picnic tag zeroed unless photo has both food AND outdoor tags
+- Known limitation: LLM descriptions tend to hallucinate/create narratives beyond what tags support
+
+### v2 — `stable-v2-cluster-labeling`
 
 - Rewritten `EventTypeScorer` with category multipliers and object dominance
-- 27 event types (added Dinner & Dining Out, Bicycle Tour, Camping & Picnic, Shopping Trip, Adventure & Exploration; removed International Travel, Weekend Getaways)
+- 27 event types
 - Cluster title always = #1 scored event type (no LLM override)
-- LLM generates description only, using top-3 scores + dominant tags
+- LLM generates description only
 - Properties excluded from scoring and LLM prompt
-- Meal-context business rule
-- Tag deduplication across categories
-- Cluster persistence (`.labeling-cache/clusters.json`)
-- Thumbnail caching (`.labeling-cache/thumbnails/`)
+- Cluster persistence and thumbnail caching
 - Cache-first loading with instant reload
-- Updated ontology: removed `travel` from nature/culture/city rules, added `sailboat→boat` synonym
-- 129 tests passing
 
 ### v1
 

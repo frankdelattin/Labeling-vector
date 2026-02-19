@@ -68,26 +68,19 @@ public class EventTypeScorer {
     private static final double CROSS_SUPPRESSION_FACTOR = 0.30; // reduce competing type by 30%
     private static final double CROSS_SUPPRESSION_THRESHOLD = 0.25; // tag must be in >=25% of photos
 
-    // Document dominance tags
+    // Document dominance tags (strict: only recognized document OBJECTS, not text/signage properties)
     private static final Set<String> DOCUMENT_TAGS = Set.of(
-        "document", "paper", "notebook", "whiteboard", "printed text", "screenshot",
-        "text visible", "signage", "taking notes", "documenting"
+        "document", "paper", "notebook", "whiteboard", "screenshot"
     );
-    private static final double DOCUMENT_DOMINANCE_THRESHOLD = 0.60;
+    private static final double DOCUMENT_DOMINANCE_THRESHOLD = 0.70;
 
-    // Home interior dominance tags
+    // Home interior dominance tags (strict: actual home-specific scenes, NOT generic 'indoor')
     private static final Set<String> HOME_INTERIOR_TAGS = Set.of(
         "home interior", "living room", "bedroom", "bathroom", "kitchen", "balcony",
-        "home", "house", "apartment", "indoor"
+        "home", "house"
     );
     private static final double HOME_DOMINANCE_THRESHOLD = 0.65;
 
-    // Renovation tags — only allow "Home Renovations" if these are present in >=30%
-    private static final Set<String> RENOVATION_TAGS = Set.of(
-        "renovating", "construction site", "tools", "drill", "hammer", "paint roller",
-        "diy", "scaffolding"
-    );
-    private static final double RENOVATION_THRESHOLD = 0.30;
 
     private final List<EventType> eventTypes;
 
@@ -135,7 +128,7 @@ public class EventTypeScorer {
         int campingPhotos = 0;      // photos with camping-related tags
         int documentPhotos = 0;     // photos with document-related tags
         int homeInteriorPhotos = 0; // photos with home interior tags
-        int renovationPhotos = 0;   // photos with renovation tags
+        int selfiePhotos = 0;       // photos with selfie property tag
 
         for (Photo photo : cluster.getPhotos()) {
             if (photo.getMetadata() == null) continue;
@@ -174,7 +167,7 @@ public class EventTypeScorer {
             if (photoTags.stream().anyMatch(CAMPING_TAGS::contains)) campingPhotos++;
             if (photoTags.stream().anyMatch(DOCUMENT_TAGS::contains)) documentPhotos++;
             if (photoTags.stream().anyMatch(HOME_INTERIOR_TAGS::contains)) homeInteriorPhotos++;
-            if (photoTags.stream().anyMatch(RENOVATION_TAGS::contains)) renovationPhotos++;
+            if (photoTags.contains("selfie")) selfiePhotos++;
         }
 
         if (photoCount == 0) {
@@ -235,7 +228,7 @@ public class EventTypeScorer {
         // Log dominant tags and business rule stats
         logger.debug("Cluster {}: {} weighted tags across {} photos, " +
             "activities={}, scenes={}, objects={} ({}>=60%), top_tags={}, " +
-            "bicycle={}/{}, camping={}/{}, document={}/{}, homeInterior={}/{}, renovation={}/{}, " +
+            "bicycle={}/{}, camping={}/{}, document={}/{}, homeInterior={}/{}, " +
             "picnicValid={}/{}, top weighted: {}",
             cluster.getId(), sorted.size(), photoCount,
             activityCounts.size(), sceneCounts.size(), objectCounts.size(),
@@ -244,7 +237,7 @@ public class EventTypeScorer {
             tagCounts.size(),
             bicyclePhotos, photoCount, campingPhotos, photoCount,
             documentPhotos, photoCount, homeInteriorPhotos, photoCount,
-            renovationPhotos, photoCount, picnicValidPhotos, photoCount,
+            picnicValidPhotos, photoCount,
             topN(sorted, 10));
 
         WeightResult wr = new WeightResult(sorted, tagCounts, sceneCounts,
@@ -254,7 +247,7 @@ public class EventTypeScorer {
         wr.campingRatio = (double) campingPhotos / photoCount;
         wr.documentRatio = (double) documentPhotos / photoCount;
         wr.homeInteriorRatio = (double) homeInteriorPhotos / photoCount;
-        wr.renovationRatio = (double) renovationPhotos / photoCount;
+        wr.selfieRatio = (double) selfiePhotos / photoCount;
         return wr;
     }
 
@@ -270,9 +263,7 @@ public class EventTypeScorer {
      * When WeightResult is provided, applies cross-suppression and dominance-based overrides:
      *   - Bicycle in >=25% of photos → suppress Nature/Hiking by 30%
      *   - Camping in >=25% of photos → suppress Nature/Hiking by 30%
-     *   - Documents in >=60% of photos → force "Documents & Notes" to top
-     *   - Home interior in >=65% of photos (without renovation) → force "Home & Daily Life"
-     *   - Renovation in <30% of photos → zero out "Home Renovations"
+     *   - Documents in >=70% of photos → force "Documents" to top
      * 
      * @return ordered map of event type name -> score, sorted descending by score
      */
@@ -316,32 +307,14 @@ public class EventTypeScorer {
                 }
             }
 
-            // Document dominance: force Documents & Notes to top
+            // Document dominance: force Documents to top
             if (wr.documentRatio >= DOCUMENT_DOMINANCE_THRESHOLD) {
                 double maxScore = scores.values().stream().mapToDouble(Double::doubleValue).max().orElse(0);
-                scores.put("Documents & Notes", maxScore + 10.0); // force to top
-                logger.debug("Document dominance: forcing 'Documents & Notes' (ratio {}%)",
+                scores.put("Documents", maxScore + 10.0); // force to top
+                logger.debug("Document dominance: forcing 'Documents' (ratio {}%)",
                     (int)(wr.documentRatio * 100));
             }
 
-            // Home interior dominance: force Home & Daily Life (only if no renovation)
-            if (wr.homeInteriorRatio >= HOME_DOMINANCE_THRESHOLD
-                    && wr.renovationRatio < RENOVATION_THRESHOLD) {
-                double maxScore = scores.values().stream().mapToDouble(Double::doubleValue).max().orElse(0);
-                scores.put("Home & Daily Life", maxScore + 10.0); // force to top
-                logger.debug("Home dominance: forcing 'Home & Daily Life' (interior {}%, renovation {}%)",
-                    (int)(wr.homeInteriorRatio * 100), (int)(wr.renovationRatio * 100));
-            }
-
-            // Renovation gate: zero out Home Renovations if renovation tags < 30%
-            if (wr.renovationRatio < RENOVATION_THRESHOLD) {
-                Double renovScore = scores.get("Home Renovations");
-                if (renovScore != null && renovScore > 0) {
-                    scores.put("Home Renovations", 0.0);
-                    logger.debug("Renovation gate: zeroing 'Home Renovations' (ratio {}% < {}%)",
-                        (int)(wr.renovationRatio * 100), (int)(RENOVATION_THRESHOLD * 100));
-                }
-            }
         }
 
         // Sort descending by score
@@ -414,12 +387,12 @@ public class EventTypeScorer {
             .collect(Collectors.joining(", "));
     }
 
-    // --- Event Type Definitions (27 types) ---
+    // --- Event Type Definitions (31 types) ---
 
     private static List<EventType> buildEventTypes() {
         List<EventType> types = new ArrayList<>();
 
-        types.add(new EventType("Wedding/Engagement", Map.ofEntries(
+        types.add(new EventType("Wedding", Map.ofEntries(
             Map.entry("wedding ceremony", 3.0), Map.entry("wedding reception", 3.0),
             Map.entry("wedding ring", 2.5), Map.entry("wedding dress", 2.5),
             Map.entry("bride", 2.5), Map.entry("groom", 2.5),
@@ -429,7 +402,7 @@ public class EventTypeScorer {
             Map.entry("flowers bouquet", 1.0)
         )));
 
-        types.add(new EventType("Anniversary/Birthdays", Map.ofEntries(
+        types.add(new EventType("Anniversaries", Map.ofEntries(
             Map.entry("birthday party", 3.0), Map.entry("birthday cake", 3.0),
             Map.entry("cake candles", 2.5), Map.entry("candle", 1.5),
             Map.entry("balloon", 2.0), Map.entry("gift", 1.5),
@@ -445,15 +418,27 @@ public class EventTypeScorer {
             Map.entry("celebration", 1.0), Map.entry("group photo", 1.0)
         )));
 
-        types.add(new EventType("Baby Showers/Gender Reveal", Map.ofEntries(
-            Map.entry("baby shower", 3.0), Map.entry("gender reveal", 3.0),
-            Map.entry("baby", 2.0), Map.entry("stroller", 1.5),
-            Map.entry("balloon", 1.5), Map.entry("gift", 1.5),
-            Map.entry("cake", 1.0), Map.entry("party decorations", 1.5),
-            Map.entry("celebration", 1.0)
+        types.add(new EventType("Baby", Map.ofEntries(
+            Map.entry("baby", 3.0), Map.entry("child", 3.0),
+            Map.entry("baby shower", 2.5), Map.entry("gender reveal", 2.5),
+            Map.entry("stroller", 2.5), Map.entry("toddler", 3.0),
+            Map.entry("infant", 3.0), Map.entry("nursery", 2.0),
+            Map.entry("diaper", 2.0), Map.entry("pacifier", 2.0),
+            Map.entry("crib", 2.0), Map.entry("playground", 1.5)
         )));
 
-        types.add(new EventType("Family Moments", Map.ofEntries(
+        types.add(new EventType("Celebration", Map.ofEntries(
+            Map.entry("celebration", 3.0), Map.entry("decorating", 3.0),
+            Map.entry("party decorations", 3.0), Map.entry("balloon", 2.5),
+            Map.entry("gift", 2.5), Map.entry("cake", 2.5),
+            Map.entry("candle", 2.0), Map.entry("confetti", 2.5),
+            Map.entry("festive", 2.5), Map.entry("tree", 1.5),
+            Map.entry("wreath", 2.0), Map.entry("garland", 2.0),
+            Map.entry("fireworks", 2.5), Map.entry("banner", 2.0),
+            Map.entry("ribbon", 1.5)
+        )));
+
+        types.add(new EventType("Family time", Map.ofEntries(
             Map.entry("baby", 2.0), Map.entry("child", 2.0),
             Map.entry("family gathering", 2.5), Map.entry("family", 2.0),
             Map.entry("group photo", 1.5), Map.entry("home interior", 1.5),
@@ -473,7 +458,7 @@ public class EventTypeScorer {
             Map.entry("music", 1.0), Map.entry("dj", 1.5)
         )));
 
-        types.add(new EventType("Dinner & Dining Out", Map.ofEntries(
+        types.add(new EventType("Sharing food", Map.ofEntries(
             Map.entry("having dinner", 3.0), Map.entry("having lunch", 2.5),
             Map.entry("having breakfast", 2.0), Map.entry("dining out", 3.0),
             Map.entry("restaurant", 3.0), Map.entry("cafe", 2.5),
@@ -487,12 +472,6 @@ public class EventTypeScorer {
             Map.entry("table", 1.0)
         )));
 
-        types.add(new EventType("Baby Album", Map.ofEntries(
-            Map.entry("baby", 3.0), Map.entry("child", 2.0),
-            Map.entry("stroller", 2.0), Map.entry("nursery", 2.5),
-            Map.entry("playground", 1.5), Map.entry("family", 1.0),
-            Map.entry("home interior", 1.0)
-        )));
 
         types.add(new EventType("School Events", Map.ofEntries(
             Map.entry("school", 3.0), Map.entry("classroom", 2.5),
@@ -502,7 +481,7 @@ public class EventTypeScorer {
             Map.entry("studying", 1.0), Map.entry("child", 1.0)
         )));
 
-        types.add(new EventType("City Tours", Map.ofEntries(
+        types.add(new EventType("City Tour", Map.ofEntries(
             Map.entry("visiting a city", 3.0), Map.entry("sightseeing", 2.5),
             Map.entry("city street", 2.5), Map.entry("downtown", 2.5),
             Map.entry("city skyline", 2.0), Map.entry("city", 2.0),
@@ -523,7 +502,7 @@ public class EventTypeScorer {
             Map.entry("forest setting", 1.5)
         )));
 
-        types.add(new EventType("Beach & Seaside Trip", Map.ofEntries(
+        types.add(new EventType("Beach", Map.ofEntries(
             Map.entry("beach", 3.0), Map.entry("ocean", 2.5),
             Map.entry("sea", 2.5), Map.entry("coast", 2.0),
             Map.entry("sand", 2.0), Map.entry("seaside", 2.5),
@@ -533,7 +512,7 @@ public class EventTypeScorer {
             Map.entry("swimsuit", 1.5)
         )));
 
-        types.add(new EventType("Mountain & Ski Trips", Map.ofEntries(
+        types.add(new EventType("Mountain/ski", Map.ofEntries(
             Map.entry("ski resort", 3.0), Map.entry("skiing", 3.0),
             Map.entry("snowboarding", 3.0), Map.entry("snowy landscape", 2.5),
             Map.entry("mountain", 2.0), Map.entry("mountain cabin", 2.0),
@@ -543,7 +522,7 @@ public class EventTypeScorer {
             Map.entry("chairlift", 2.0)
         )));
 
-        types.add(new EventType("Adventure & Exploration", Map.ofEntries(
+        types.add(new EventType("Adventure", Map.ofEntries(
             Map.entry("exploring", 3.0), Map.entry("adventure", 2.5),
             Map.entry("canyon", 2.5), Map.entry("cliff", 2.5),
             Map.entry("waterfall", 2.0), Map.entry("cave", 2.0),
@@ -565,7 +544,7 @@ public class EventTypeScorer {
             Map.entry("blanket", 1.0)
         )));
 
-        types.add(new EventType("Bicycle Tour", Map.ofEntries(
+        types.add(new EventType("Cycling", Map.ofEntries(
             Map.entry("cycling", 3.5), Map.entry("riding a bike", 3.5),
             Map.entry("bicycle", 3.5), Map.entry("bicycle helmet", 2.5),
             Map.entry("helmet", 1.5), Map.entry("trail", 2.0),
@@ -583,7 +562,7 @@ public class EventTypeScorer {
             Map.entry("city", 1.0), Map.entry("urban", 1.0)
         )));
 
-        types.add(new EventType("Cultural Exploration", Map.ofEntries(
+        types.add(new EventType("Cultural hike", Map.ofEntries(
             Map.entry("museum", 3.0), Map.entry("art gallery", 2.5),
             Map.entry("museum visit", 2.5), Map.entry("art exhibition", 2.5),
             Map.entry("monument", 2.5), Map.entry("historic site", 2.5),
@@ -595,7 +574,7 @@ public class EventTypeScorer {
             Map.entry("visiting a monument", 2.0), Map.entry("artistic", 1.0)
         )));
 
-        types.add(new EventType("Cruise & Boat Trips", Map.ofEntries(
+        types.add(new EventType("Boat Trips", Map.ofEntries(
             Map.entry("boat trip", 3.0), Map.entry("boat", 2.5),
             Map.entry("ship", 2.5), Map.entry("cruise ship", 3.0),
             Map.entry("harbor", 2.0), Map.entry("marina", 2.0),
@@ -605,7 +584,7 @@ public class EventTypeScorer {
             Map.entry("port", 1.5), Map.entry("pier", 1.5)
         )));
 
-        types.add(new EventType("Music Concerts/Festivals", Map.ofEntries(
+        types.add(new EventType("Music time", Map.ofEntries(
             Map.entry("concert", 3.0), Map.entry("festival", 2.5),
             Map.entry("concert hall", 2.0), Map.entry("stage", 2.5),
             Map.entry("performing on stage", 2.5), Map.entry("playing music", 2.0),
@@ -635,7 +614,7 @@ public class EventTypeScorer {
             Map.entry("celebration", 1.0)
         )));
 
-        types.add(new EventType("Fashion Shows & Exhibitions", Map.ofEntries(
+        types.add(new EventType("Fashion", Map.ofEntries(
             Map.entry("fashion show", 3.0), Map.entry("runway", 3.0),
             Map.entry("exhibition", 2.5), Map.entry("art exhibition", 2.0),
             Map.entry("art gallery", 1.5), Map.entry("modeling", 2.5),
@@ -656,7 +635,7 @@ public class EventTypeScorer {
             Map.entry("trophy", 1.5), Map.entry("sports", 2.0)
         )));
 
-        types.add(new EventType("Gaming/Esports", Map.ofEntries(
+        types.add(new EventType("Gaming", Map.ofEntries(
             Map.entry("gaming", 3.0), Map.entry("esports", 3.0),
             Map.entry("video game", 2.5), Map.entry("gaming setup", 2.5),
             Map.entry("controller", 2.0), Map.entry("headphones", 1.5),
@@ -664,7 +643,7 @@ public class EventTypeScorer {
             Map.entry("tv", 1.0)
         )));
 
-        types.add(new EventType("Workshops/Classes", Map.ofEntries(
+        types.add(new EventType("Workshops", Map.ofEntries(
             Map.entry("presenting", 2.5), Map.entry("meeting", 2.0),
             Map.entry("classroom", 2.5), Map.entry("studying", 2.0),
             Map.entry("workshop", 2.5), Map.entry("whiteboard", 2.5),
@@ -673,7 +652,7 @@ public class EventTypeScorer {
             Map.entry("work", 1.5), Map.entry("book", 1.0)
         )));
 
-        types.add(new EventType("Car Events/Motorsport", Map.ofEntries(
+        types.add(new EventType("Motorsport", Map.ofEntries(
             Map.entry("car show", 3.0), Map.entry("motorsport", 3.0),
             Map.entry("race event", 2.5), Map.entry("race track", 2.5),
             Map.entry("racing", 2.5), Map.entry("sports car", 2.5),
@@ -681,7 +660,7 @@ public class EventTypeScorer {
             Map.entry("driving", 1.5), Map.entry("highway", 1.0)
         )));
 
-        types.add(new EventType("Work Events/Conferences", Map.ofEntries(
+        types.add(new EventType("Work Events", Map.ofEntries(
             Map.entry("conference room", 2.5), Map.entry("presenting", 2.5),
             Map.entry("meeting", 2.5), Map.entry("office", 2.0),
             Map.entry("coworking space", 2.0), Map.entry("working on laptop", 1.5),
@@ -690,36 +669,25 @@ public class EventTypeScorer {
             Map.entry("name tag", 2.0), Map.entry("work", 1.5)
         )));
 
-        types.add(new EventType("Home & Daily Life", Map.ofEntries(
-            Map.entry("home interior", 3.0), Map.entry("living room", 2.5),
-            Map.entry("bedroom", 2.5), Map.entry("bathroom", 2.0),
-            Map.entry("kitchen", 2.0), Map.entry("balcony", 1.5),
-            Map.entry("home", 2.5), Map.entry("house", 2.0),
-            Map.entry("furniture", 2.0), Map.entry("sofa", 1.5),
-            Map.entry("bed", 1.5), Map.entry("tv", 1.0),
-            Map.entry("indoor", 1.5), Map.entry("family", 1.0),
-            Map.entry("relaxing", 1.0), Map.entry("decorating", 1.5)
+
+        types.add(new EventType("Drinks", Map.ofEntries(
+            Map.entry("drinking", 3.0), Map.entry("cocktail", 3.0),
+            Map.entry("wine", 2.5), Map.entry("beer", 2.5),
+            Map.entry("bar", 3.0), Map.entry("nightclub", 2.0),
+            Map.entry("toasting", 2.5), Map.entry("pub", 2.5),
+            Map.entry("bottle", 1.5), Map.entry("glass", 1.5),
+            Map.entry("night", 1.0)
         )));
 
-        types.add(new EventType("Home Renovations", Map.ofEntries(
-            Map.entry("renovating", 3.5), Map.entry("construction site", 3.0),
-            Map.entry("tools", 3.0), Map.entry("drill", 2.5),
-            Map.entry("hammer", 2.5), Map.entry("paint roller", 2.5),
-            Map.entry("diy", 3.0), Map.entry("home interior", 1.5),
-            Map.entry("home", 1.5), Map.entry("house", 1.5),
-            Map.entry("furniture", 1.5)
-        )));
-
-        types.add(new EventType("Documents & Notes", Map.ofEntries(
+        types.add(new EventType("Documents", Map.ofEntries(
             Map.entry("document", 3.5), Map.entry("paper", 3.0),
             Map.entry("notebook", 3.0), Map.entry("whiteboard", 3.0),
-            Map.entry("printed text", 2.5), Map.entry("screenshot", 2.5),
-            Map.entry("text visible", 2.0), Map.entry("signage", 1.5),
-            Map.entry("taking notes", 2.5), Map.entry("documenting", 2.5),
-            Map.entry("studying", 1.5), Map.entry("reading", 1.5)
+            Map.entry("screenshot", 2.5),
+            Map.entry("taking notes", 2.0), Map.entry("documenting", 2.0),
+            Map.entry("studying", 1.0)
         )));
 
-        types.add(new EventType("Hotel & Accommodation", Map.ofEntries(
+        types.add(new EventType("Hotel stays", Map.ofEntries(
             Map.entry("hotel", 3.5), Map.entry("hotel room", 3.5),
             Map.entry("hotel lobby", 3.0), Map.entry("resort", 3.0),
             Map.entry("lobby", 2.0), Map.entry("glamping", 2.5),
@@ -763,7 +731,7 @@ public class EventTypeScorer {
         public double campingRatio;
         public double documentRatio;
         public double homeInteriorRatio;
-        public double renovationRatio;
+        public double selfieRatio;
 
         WeightResult(Map<String, Double> weightedTags,
                      Map<String, Integer> tagCounts, Map<String, Integer> sceneCounts,
