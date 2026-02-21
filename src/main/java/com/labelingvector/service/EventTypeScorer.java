@@ -57,6 +57,19 @@ public class EventTypeScorer {
         "forest", "nature", "natural setting", "trail"
     );
 
+    // Bridge tags for cross-suppression of Boat Trips
+    private static final Set<String> BRIDGE_TAGS = Set.of(
+        "bridge"
+    );
+    private static final double BRIDGE_BOAT_SUPPRESSION_FACTOR = 0.70; // reduce Boat Trips by 70% when bridge present
+
+    // Wedding dress requirement — Wedding capped if wedding dress not prominent (< 10% of photos)
+    private static final Set<String> WEDDING_DRESS_TAGS = Set.of(
+        "wedding dress"
+    );
+    private static final double WEDDING_DRESS_PROMINENCE_THRESHOLD = 0.10; // 10% of photos
+    private static final double WEDDING_CAP_WITHOUT_DRESS = 5.0;
+
     // Bicycle tags for cross-suppression of Nature/Hiking
     private static final Set<String> BICYCLE_TAGS = Set.of(
         "bicycle", "cycling", "riding a bike", "bicycle helmet"
@@ -129,6 +142,8 @@ public class EventTypeScorer {
         int documentPhotos = 0;     // photos with document-related tags
         int homeInteriorPhotos = 0; // photos with home interior tags
         int selfiePhotos = 0;       // photos with selfie property tag
+        int bridgePhotos = 0;       // photos with bridge-related tags
+        int weddingDressPhotos = 0;  // photos with wedding dress tag
 
         for (Photo photo : cluster.getPhotos()) {
             if (photo.getMetadata() == null) continue;
@@ -168,6 +183,8 @@ public class EventTypeScorer {
             if (photoTags.stream().anyMatch(DOCUMENT_TAGS::contains)) documentPhotos++;
             if (photoTags.stream().anyMatch(HOME_INTERIOR_TAGS::contains)) homeInteriorPhotos++;
             if (photoTags.contains("selfie")) selfiePhotos++;
+            if (photoTags.stream().anyMatch(BRIDGE_TAGS::contains)) bridgePhotos++;
+            if (photoTags.stream().anyMatch(WEDDING_DRESS_TAGS::contains)) weddingDressPhotos++;
         }
 
         if (photoCount == 0) {
@@ -248,6 +265,8 @@ public class EventTypeScorer {
         wr.documentRatio = (double) documentPhotos / photoCount;
         wr.homeInteriorRatio = (double) homeInteriorPhotos / photoCount;
         wr.selfieRatio = (double) selfiePhotos / photoCount;
+        wr.bridgeRatio = (double) bridgePhotos / photoCount;
+        wr.weddingDressRatio = (double) weddingDressPhotos / photoCount;
         return wr;
     }
 
@@ -304,6 +323,28 @@ public class EventTypeScorer {
                     scores.put("Nature/Hiking", suppressed);
                     logger.debug("Cross-suppression: Nature/Hiking {} -> {} (camping ratio {}%)",
                         natureScore, suppressed, (int)(wr.campingRatio * 100));
+                }
+            }
+
+            // Bridge cross-suppression: heavily reduce Boat Trips when bridges are present
+            if (wr.bridgeRatio >= CROSS_SUPPRESSION_THRESHOLD) {
+                Double boatScore = scores.get("Boat Trips");
+                if (boatScore != null && boatScore > 0) {
+                    double suppressed = boatScore * (1.0 - BRIDGE_BOAT_SUPPRESSION_FACTOR);
+                    scores.put("Boat Trips", suppressed);
+                    logger.debug("Cross-suppression: Boat Trips {} -> {} (bridge ratio {}%)",
+                        boatScore, suppressed, (int)(wr.bridgeRatio * 100));
+                }
+            }
+
+            // Wedding dress prominence: cap Wedding at 5.0 if wedding dress in < 10% of photos
+            if (wr.weddingDressRatio < WEDDING_DRESS_PROMINENCE_THRESHOLD) {
+                Double weddingScore = scores.get("Wedding");
+                if (weddingScore != null && weddingScore > WEDDING_CAP_WITHOUT_DRESS) {
+                    scores.put("Wedding", WEDDING_CAP_WITHOUT_DRESS);
+                    logger.debug("Wedding capped at {} (was {}): wedding dress ratio {}% < {}% threshold",
+                        WEDDING_CAP_WITHOUT_DRESS, weddingScore,
+                        (int)(wr.weddingDressRatio * 100), (int)(WEDDING_DRESS_PROMINENCE_THRESHOLD * 100));
                 }
             }
 
@@ -732,6 +773,8 @@ public class EventTypeScorer {
         public double documentRatio;
         public double homeInteriorRatio;
         public double selfieRatio;
+        public double bridgeRatio;
+        public double weddingDressRatio;
 
         WeightResult(Map<String, Double> weightedTags,
                      Map<String, Integer> tagCounts, Map<String, Integer> sceneCounts,

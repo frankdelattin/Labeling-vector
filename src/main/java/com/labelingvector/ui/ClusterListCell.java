@@ -12,6 +12,7 @@ import javafx.scene.paint.Color;
 import javafx.scene.shape.Circle;
 
 import java.time.format.DateTimeFormatter;
+import java.util.Map;
 import javafx.util.Duration;
 
 /**
@@ -28,6 +29,7 @@ public class ClusterListCell extends ListCell<Cluster> {
     private final Label detailsLabel;
     private final Label countLabel;
     private final Label descriptionLabel;
+    private final Label eventScoresLabel;
     private final Label timingLabel;
     
     public ClusterListCell() {
@@ -41,6 +43,8 @@ public class ClusterListCell extends ListCell<Cluster> {
         
         titleLabel = new Label();
         titleLabel.setStyle("-fx-font-weight: bold; -fx-font-size: 14px;");
+        titleLabel.setWrapText(true);
+        titleLabel.setMaxWidth(Double.MAX_VALUE);
         
         detailsLabel = new Label();
         detailsLabel.setStyle("-fx-text-fill: #666666; -fx-font-size: 12px;");
@@ -48,17 +52,22 @@ public class ClusterListCell extends ListCell<Cluster> {
         descriptionLabel = new Label();
         descriptionLabel.setStyle("-fx-text-fill: #336699; -fx-font-size: 11px; -fx-font-style: italic;");
         descriptionLabel.setWrapText(true);
-        descriptionLabel.setMaxWidth(250);
+        descriptionLabel.setMaxWidth(Double.MAX_VALUE);
+        
+        eventScoresLabel = new Label();
+        eventScoresLabel.setStyle("-fx-text-fill: #444444; -fx-font-size: 11px; -fx-font-family: monospace;");
+        eventScoresLabel.setWrapText(true);
+        eventScoresLabel.setMaxWidth(Double.MAX_VALUE);
         
         timingLabel = new Label();
         timingLabel.setStyle("-fx-text-fill: #999999; -fx-font-size: 10px; -fx-font-family: monospace;");
         timingLabel.setWrapText(true);
-        timingLabel.setMaxWidth(250);
+        timingLabel.setMaxWidth(Double.MAX_VALUE);
         
         countLabel = new Label();
         countLabel.setStyle("-fx-font-size: 12px;");
         
-        textContainer.getChildren().addAll(titleLabel, detailsLabel, descriptionLabel, timingLabel);
+        textContainer.getChildren().addAll(titleLabel, detailsLabel, eventScoresLabel, descriptionLabel, timingLabel);
         container.getChildren().addAll(statusIndicator, textContainer, countLabel);
     }
     
@@ -88,6 +97,30 @@ public class ClusterListCell extends ListCell<Cluster> {
         } else {
             descriptionLabel.setVisible(false);
             descriptionLabel.setManaged(false);
+        }
+        
+        Map<String, Double> scores = cluster.getEventTypeScores();
+        if (scores != null && !scores.isEmpty()) {
+            StringBuilder sb = new StringBuilder();
+            int count = 0;
+            for (Map.Entry<String, Double> entry : scores.entrySet()) {
+                if (entry.getValue() <= 0.0) break;
+                if (count >= 5) break;
+                sb.append(String.format("%s %.1f", entry.getKey(), entry.getValue()));
+                count++;
+                if (count < 5) sb.append("\n");
+            }
+            if (count > 0) {
+                eventScoresLabel.setText(sb.toString());
+                eventScoresLabel.setVisible(true);
+                eventScoresLabel.setManaged(true);
+            } else {
+                eventScoresLabel.setVisible(false);
+                eventScoresLabel.setManaged(false);
+            }
+        } else {
+            eventScoresLabel.setVisible(false);
+            eventScoresLabel.setManaged(false);
         }
         
         if (cluster.getProcessingReport() != null) {
@@ -142,9 +175,6 @@ public class ClusterListCell extends ListCell<Cluster> {
             StringBuilder sb = new StringBuilder();
             if (!tagLine.isEmpty()) {
                 sb.append("Tags: ").append(tagLine.replaceAll(".*?(\\d[\\d,]*ms).*\\|\\s*(\\d[\\d,]*ms).*", "$1 ($2/ph)"));
-            }
-            if (!llmLine.isEmpty()) {
-                sb.append(" | LLM: ").append(llmLine.replaceAll(".*?(\\d[\\d,]*ms).*", "$1"));
             }
             if (!totalLine.isEmpty()) {
                 sb.append(" | ").append(totalLine.replaceAll(".*?(\\d+\\.\\d+s).*", "Total: $1"));

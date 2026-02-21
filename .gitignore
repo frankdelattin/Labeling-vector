@@ -45,6 +45,9 @@ venv/
 .venv/
 *.egg-info/
 
+# Excel source files (title combinations)
+*.xlsx
+
 # Test output
 test-output/
 surefire-reports/

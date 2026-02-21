@@ -40,8 +40,14 @@ public class ClusterDescriptionService {
     private static final int TIMEOUT_MS = 60_000;
     private static final double OBJECT_PROMPT_THRESHOLD = 0.60; // only show objects in >=60% of photos
 
+    // Event types where city/location is NOT relevant in the title
+    private static final Set<String> SKIP_CITY_EVENTS = Set.of(
+        "Selfies", "Documents", "Gaming"
+    );
+
     private String model = DEFAULT_MODEL;
     private final EventTypeScorer eventTypeScorer;
+    private final ReverseGeocodingService geocodingService = new ReverseGeocodingService();
 
     public ClusterDescriptionService() {
         this.eventTypeScorer = new EventTypeScorer();
@@ -102,33 +108,170 @@ public class ClusterDescriptionService {
                 logger.debug("Cluster {}: selfie ratio {}% → adding 'Selfies' to title",
                     cluster.getId(), (int)(wr.selfieRatio * 100));
             }
-            title = titleSet.isEmpty() ? "Unknown" : String.join(" / ", titleSet);
+            // Business rule 1: replace 2-3 title combinations with joined album title
+            title = resolveJoinedTitle(titleSet);
+
+            // Business rule 2: replace "Food"/"food" → capitalized meal word (Breakfast/Lunch/Dinner)
+            if (title.toLowerCase().contains("food")) {
+                String mealWord = resolveMealWord(cluster);
+                title = title.replace("Food", mealWord)
+                             .replace("food", mealWord);
+                logger.debug("Cluster {}: replaced 'food' → '{}' in title '{}'",
+                    cluster.getId(), mealWord, title);
+            }
+            // Business rule 3: append city name for location-relevant event types
+            boolean skipCity = isSkipCityTitle(titleSet);
+            logger.info("Cluster {}: skipCity={}, titleSet={}", cluster.getId(), skipCity, titleSet);
+            if (!skipCity) {
+                // Check if any photo has GPS
+                long gpsCount = cluster.getPhotos().stream()
+                    .filter(p -> p.hasGps()).count();
+                logger.info("Cluster {}: {} of {} photos have GPS data",
+                    cluster.getId(), gpsCount, cluster.getPhotoCount());
+                if (gpsCount > 0) {
+                    String city = geocodingService.getCityForCluster(cluster);
+                    logger.info("Cluster {}: geocoding returned city='{}'", cluster.getId(), city);
+                    if (city != null && !city.isBlank()) {
+                        title = title + " in " + city;
+                    }
+                }
+            }
         }
         cluster.setLabel(title);
 
         logger.info("Cluster {} title='{}', top scores: {}", cluster.getId(), title, topScores);
 
-        // Build prompt for description only (LLM does NOT pick the title)
-        Map<String, Double> top3Scores = eventTypeScorer.topEventTypes(eventScores, 3);
-        String prompt = buildPrompt(cluster, wr, top3Scores);
-        logger.debug("Prompt length: {} chars", prompt.length());
+        // LLM description generation is disabled for now (kept for future use).
+        // The title is purely score-based and does not need the LLM.
+        cluster.setDescription(null);
 
-        try {
-            String response = callOllama(prompt);
-            logger.debug("Raw LLM response: {}", response);
+        long elapsed = System.currentTimeMillis() - start;
+        logger.info("Cluster {} scored in {}ms: title='{}'", cluster.getId(), elapsed, cluster.getLabel());
+        return elapsed;
+    }
 
-            String description = parseDescription(response);
-            cluster.setDescription(description);
+    // Tags that indicate food presence in a photo (for meal-time resolution)
+    private static final Set<String> FOOD_PHOTO_TAGS = Set.of(
+        "food", "eating", "cooking", "dining", "dining out", "restaurant", "cafe",
+        "bar", "bakery", "kitchen", "dining room", "having dinner", "having lunch",
+        "having breakfast", "barbecue", "pizza", "sushi", "burger", "sandwich",
+        "pasta", "salad", "steak", "plate", "bowl", "menu"
+    );
 
-            long elapsed = System.currentTimeMillis() - start;
-            logger.info("Cluster {} described in {}ms: title='{}', description='{}'",
-                cluster.getId(), elapsed, cluster.getLabel(), cluster.getDescription());
-            return elapsed;
-        } catch (Exception e) {
-            logger.error("Failed to generate cluster description: {}", e.getMessage(), e);
-            cluster.setDescription("Description unavailable");
-            return System.currentTimeMillis() - start;
+    /**
+     * Resolve the word "Food" to Breakfast, Lunch, or Dinner based on the timestamp
+     * of a representative photo that has food-related tags.
+     * Breakfast: 05:00–10:59, Lunch: 11:00–14:59, Dinner: 15:00–04:59
+     */
+    private String resolveMealWord(Cluster cluster) {
+        for (Photo photo : cluster.getPhotos()) {
+            if (photo.getMetadata() == null || photo.getTimestamp() == null) continue;
+            Set<String> tags = new HashSet<>();
+            for (LabelHit h : photo.getMetadata().getTopTags()) tags.add(h.getLabel().toLowerCase());
+            for (LabelHit h : photo.getMetadata().getScenes()) tags.add(h.getLabel().toLowerCase());
+            for (LabelHit h : photo.getMetadata().getObjects()) tags.add(h.getLabel().toLowerCase());
+            for (LabelHit h : photo.getMetadata().getActivities()) tags.add(h.getLabel().toLowerCase());
+            if (tags.stream().anyMatch(FOOD_PHOTO_TAGS::contains)) {
+                int hour = photo.getTimestamp().getHour();
+                if (hour >= 5 && hour < 11) return "Breakfast";
+                if (hour >= 11 && hour < 15) return "Lunch";
+                return "Dinner";
+            }
         }
+        return "Dinner"; // fallback
+    }
+
+    // --- Joined title lookup (order-independent, loaded from TSV resource) ---
+
+    private static final Map<String, String> JOINED_TITLES_2 = new HashMap<>();
+    private static final Map<String, String> JOINED_TITLES_3 = new HashMap<>();
+
+    static {
+        loadTitleCombinations();
+    }
+
+    /**
+     * Make an order-independent key from a set of title strings.
+     * Sorts alphabetically and joins with |.
+     */
+    private static String makeKey(String... titles) {
+        List<String> sorted = new ArrayList<>(Arrays.asList(titles));
+        Collections.sort(sorted);
+        return String.join("|", sorted);
+    }
+
+    private static void loadTitleCombinations() {
+        Logger log = LoggerFactory.getLogger(ClusterDescriptionService.class);
+        try (InputStream is = ClusterDescriptionService.class.getResourceAsStream("/title_combinations.tsv");
+             BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
+            String line;
+            int count2 = 0, count3 = 0;
+            while ((line = br.readLine()) != null) {
+                if (line.isBlank()) continue;
+                String[] parts = line.split("\t", -1);
+                if (parts.length < 4) continue;
+                String t1 = parts[0].trim();
+                String t2 = parts[1].trim();
+                String t3 = parts[2].trim();
+                String joined = parts[3].trim();
+                if (t1.isEmpty() || t2.isEmpty() || joined.isEmpty()) continue;
+                if (t3.isEmpty()) {
+                    JOINED_TITLES_2.put(makeKey(t1, t2), joined);
+                    count2++;
+                } else {
+                    JOINED_TITLES_3.put(makeKey(t1, t2, t3), joined);
+                    count3++;
+                }
+            }
+            log.info("Loaded title combinations: {} two-title, {} three-title", count2, count3);
+        } catch (Exception e) {
+            log.warn("Could not load title_combinations.tsv: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * Resolve a set of scored titles into a single joined album title.
+     * Uses the TSV lookup table (order-independent).
+     * For 2 titles: direct lookup.
+     * For 3 titles: direct 3-way lookup.
+     * For 4+ titles or no match: joins with " / ".
+     */
+    private String resolveJoinedTitle(LinkedHashSet<String> titleSet) {
+        if (titleSet.isEmpty()) return "Unknown";
+        List<String> titles = new ArrayList<>(titleSet);
+
+        if (titles.size() == 2) {
+            String key = makeKey(titles.get(0), titles.get(1));
+            String joined = JOINED_TITLES_2.get(key);
+            if (joined != null) {
+                logger.debug("Joined title (2): {} → '{}'", titles, joined);
+                return joined;
+            }
+        }
+
+        if (titles.size() == 3) {
+            String key = makeKey(titles.get(0), titles.get(1), titles.get(2));
+            String joined = JOINED_TITLES_3.get(key);
+            if (joined != null) {
+                logger.debug("Joined title (3): {} → '{}'", titles, joined);
+                return joined;
+            }
+        }
+
+        return String.join(" / ", titles);
+    }
+
+    /**
+     * Check if the title should skip city appending.
+     * Returns true if ALL titles in the set are in the skip list.
+     */
+    private boolean isSkipCityTitle(LinkedHashSet<String> titleSet) {
+        for (String t : titleSet) {
+            if (!SKIP_CITY_EVENTS.contains(t)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**

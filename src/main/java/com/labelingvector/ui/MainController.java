@@ -475,13 +475,13 @@ public class MainController {
                 double avgTagMs = total > 0 ? (double) tagTimeMs / total : 0;
                 long writeTimeMs = timings[1];
                 
-                // --- Step 3: LLM description + album title (always runs) ---
+                // --- Step 3: Event type scoring + album title (always runs) ---
                 Platform.runLater(() -> statusLabel.setText(
-                    String.format("Sequence [%d/%d]: Generating description for cluster %d...",
+                    String.format("Sequence [%d/%d]: Scoring cluster %d...",
                         index + 1, clusters.size(), cluster.getId())));
-                long llmTimeMs = clusterDescriber.describeCluster(cluster);
+                long scoreTimeMs = clusterDescriber.describeCluster(cluster);
                 
-                long totalTimeMs = tagTimeMs + writeTimeMs + llmTimeMs;
+                long totalTimeMs = tagTimeMs + writeTimeMs + scoreTimeMs;
                 
                 // Build processing report
                 StringBuilder report = new StringBuilder();
@@ -489,10 +489,9 @@ public class MainController {
                 report.append(String.format("Photos: %d\n", total));
                 report.append(String.format("Tag extraction:  %,dms total | %,.0fms/photo avg\n", tagTimeMs, avgTagMs));
                 report.append(String.format("Metadata write:  %,dms\n", writeTimeMs));
-                report.append(String.format("LLM (desc+title): %,dms\n", llmTimeMs));
+                report.append(String.format("Scoring+title:   %,dms\n", scoreTimeMs));
                 report.append(String.format("Total:           %,dms (%.1fs)\n", totalTimeMs, totalTimeMs / 1000.0));
                 report.append(String.format("Event type: %s\n", cluster.getLabel()));
-                report.append(String.format("Description: %s\n", cluster.getDescription()));
                 
                 // Append event type scores
                 java.util.Map<String, Double> scores = cluster.getEventTypeScores();
@@ -696,8 +695,8 @@ public class MainController {
                     }
                 }
                 
-                // Generate LLM description and label for the cluster
-                Platform.runLater(() -> statusLabel.setText("Generating cluster description via LLM..."));
+                // Score event types and generate album title
+                Platform.runLater(() -> statusLabel.setText("Scoring cluster and generating title..."));
                 clusterDescriber.describeCluster(cluster);
                 
                 return null;
@@ -707,11 +706,11 @@ public class MainController {
         task.setOnSucceeded(e -> {
             progressBar.setVisible(false);
             runButton.setDisable(false);
-            String descInfo = cluster.getLabel() != null 
-                ? String.format(" | \"%s\" - %s", cluster.getLabel(), cluster.getDescription())
+            String titleInfo = cluster.getLabel() != null 
+                ? String.format(" → \"%s\"", cluster.getLabel())
                 : "";
             statusLabel.setText(String.format("Cluster %d tagged: %d photos processed%s", 
-                cluster.getId(), cluster.getProcessedCount(), descInfo));
+                cluster.getId(), cluster.getProcessedCount(), titleInfo));
             clusterListView.refresh();
             refreshPhotoTiles();
             
