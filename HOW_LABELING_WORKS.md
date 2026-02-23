@@ -93,7 +93,7 @@ If a tag appears in multiple categories, only the highest weight is kept (no dou
 
 ## Step 5: Scoring Event Types
 
-The system has **30 predefined event types** (like "Beach", "Wedding", "City Tour", "Sharing food", etc.). Each event type has a list of **indicator tags** with **importance values** (hit points).
+The system has **33 predefined event types** (like "Beach", "Wedding", "City Tour", "Sharing food", etc.). Each event type has a list of **indicator tags** with **importance values** (hit points).
 
 ### How scoring works
 
@@ -119,11 +119,18 @@ Some event types can suppress others when specific evidence is strong:
 - **Bicycles** in ≥25% of photos → Nature/Hiking score is reduced by 30% (because it's probably Cycling, not hiking)
 - **Camping gear** in ≥25% of photos → Nature/Hiking score is reduced by 30% (it's Camping, not just hiking)
 - **Bridges** in ≥25% of photos → Boat Trips score is reduced by 70% (a bridge is not a boat — prevents misclassification of bridge photos as boat trips)
+- **Horses** in ≥30% of photos → Motorsport score is reduced by 70% (horses and horse riding gear were being misclassified as motorsport due to shared tags like "race event" and "helmet")
 
 ### Wedding dress prominence rule
 - **Wedding** score is **capped at 5.0** unless "wedding dress" appears in ≥10% of the cluster's photos
 - This prevents false wedding detections: wedding receptions, banquet halls, and formal events can trigger wedding-related tags, but without prominent wedding dress sightings, the cluster should not be titled "Wedding"
 - Real weddings with visible wedding dresses are unaffected (score remains uncapped)
+
+### Nature's Beauty dominance rule
+- For each photo, the system checks what fraction of the **objects + top_tags** similarity scores come from nature-subject tags (flower, insect, butterfly, bird, mushroom, plant, snail, frog, lizard, duck, swan, tree, grass)
+- If ≥50% of the combined objects+top_tags score weight is nature subjects, that photo is "nature-dominated"
+- If ≥40% of all photos in the cluster are nature-dominated → **Nature's Beauty** is boosted to the top score
+- This catches macro/close-up nature photography albums that wouldn't score high on generic Nature/Hiking indicators
 
 ### Dominance override
 - **Document tags** in ≥70% of photos → "Documents" is forced to the top score regardless of other scores
@@ -226,9 +233,9 @@ Tags counted across all photos in the cluster
          ↓
 Counts normalized (÷ total photos) and weighted (× category multiplier)
          ↓
-31 event types scored (tag weights × indicator importance)
+33 event types scored (tag weights × indicator importance)
          ↓
-Cross-suppression, wedding dress, and dominance rules applied
+Cross-suppression, wedding dress, horse, nature dominance rules applied
          ↓
 Title set built: top scorer + close runners-up + selfie rule
          ↓

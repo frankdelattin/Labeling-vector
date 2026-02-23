@@ -8,7 +8,7 @@
 
 ## 1. Project Overview
 
-Labeling-vector is a **JavaFX desktop application** that automatically labels personal photo albums using **CLIP** (Contrastive Language-Image Pre-training). It groups photos into time/location clusters, analyzes each photo with AI, scores clusters against 31 predefined event types, and generates descriptive album titles.
+Labeling-vector is a **JavaFX desktop application** that automatically labels personal photo albums using **CLIP** (Contrastive Language-Image Pre-training). It groups photos into time/location clusters, analyzes each photo with AI, scores clusters against 33 predefined event types, and generates descriptive album titles.
 
 ### Tech Stack
 
@@ -113,9 +113,9 @@ models/clip/clip-vision.pt            # TorchScript CLIP ViT model (~350MB, not 
          ↓
 9. Counts normalized (÷ total photos) × category multiplier
          ↓
-10. 31 event types scored (tag weights × indicator importance)
+10. 33 event types scored (tag weights × indicator importance)
          ↓
-11. Cross-suppression and dominance rules applied
+11. Cross-suppression, horse, nature dominance rules applied
          ↓
 12. Title set built: top scorer + within-10% + above-9.9 + selfie rule
          ↓
@@ -221,7 +221,42 @@ Bridges were being misclassified as boat trips because bridge photos often conta
 - `BRIDGE_TAGS = Set.of("bridge")`
 - `BRIDGE_BOAT_SUPPRESSION_FACTOR = 0.70`
 
-### 4.5 Wedding Dress Prominence Rule (Scoring Rule)
+### 4.5 Horse Riding Event Type and Cross-Suppression (Scoring Rule)
+
+**File**: `EventTypeScorer.java`
+
+A new event type "Horse Riding" (#32) was added with indicator tags: horseback riding, horse, pony, saddle, riding helmet, stable, paddock, riding arena, animals, nature, outdoor, countryside.
+
+A cross-suppression rule prevents horse riding clusters from being misclassified as Motorsport (both share tags like "helmet", "race event"):
+
+- **Horse tags** tracked per photo: `horse, pony, horseback riding, saddle, riding helmet, stable, paddock, riding arena`
+- **Threshold**: ≥30% of photos in the cluster contain horse tags
+- **Effect**: Motorsport score is reduced by **70%**
+
+**Constants**:
+- `HORSE_TAGS = Set.of("horse", "pony", "horseback riding", "saddle", "riding helmet", "stable", "paddock", "riding arena")`
+- `HORSE_MOTORSPORT_SUPPRESSION_FACTOR = 0.70`
+- `HORSE_SUPPRESSION_THRESHOLD = 0.30`
+
+### 4.5b Nature's Beauty Event Type and Dominance Rule (Scoring Rule)
+
+**File**: `EventTypeScorer.java`
+
+A new event type "Nature's Beauty" (#33) was added with indicator tags: flower, insect, butterfly, mushroom, bird, plant, snail, frog, lizard, duck, swan, close-up, macro, nature, botanical garden, garden, natural setting, animals.
+
+A **tag dominance rule** detects macro/close-up nature photography albums that wouldn't score high on generic Nature/Hiking indicators:
+
+- For each photo, the system computes the **concentration** of nature-subject tags in the `objects` + `top_tags` categories
+- Nature subject tags: `flower, insect, butterfly, bird, mushroom, plant, snail, frog, lizard, duck, swan, tree, grass`
+- If ≥50% of the combined objects+top_tags similarity score weight comes from nature subjects, that photo is "nature-dominated"
+- If ≥40% of all photos in the cluster are nature-dominated → Nature's Beauty score is boosted above the current top score
+
+**Constants**:
+- `NATURE_SUBJECT_TAGS = Set.of("flower", "insect", "butterfly", "bird", "mushroom", "plant", "wildlife", "snail", "frog", "lizard", "duck", "swan", "tree", "grass")`
+- `NATURE_DOMINANCE_CONCENTRATION = 0.50`
+- `NATURE_DOMINANCE_PHOTO_THRESHOLD = 0.40`
+
+### 4.5c Wedding Dress Prominence Rule (Scoring Rule)
 
 **File**: `EventTypeScorer.java`
 
@@ -281,7 +316,7 @@ The `ClusterListCell.java` and `MainController.java` were modified to not displa
 
 | Parameter | Value |
 |---|---|
-| Number of event types | 31 |
+| Number of event types | 33 |
 | Category multiplier: activities | 3.0× |
 | Category multiplier: top_tags | 2.0× |
 | Category multiplier: scenes | 1.5× |
@@ -291,9 +326,13 @@ The `ClusterListCell.java` and `MainController.java` were modified to not displa
 | Object dominance threshold | 60% |
 | Cross-suppression factor (bicycle/camping) | 0.30 (30% reduction) |
 | Bridge→Boat suppression factor | 0.70 (70% reduction) |
+| Horse→Motorsport suppression factor | 0.70 (70% reduction) |
+| Horse suppression threshold | 0.30 (30% of photos) |
 | Cross-suppression threshold | 0.25 (25% of photos) |
 | Wedding dress prominence threshold | 0.10 (10% of photos) |
 | Wedding cap without dress | 5.0 |
+| Nature dominance concentration | 0.50 (50% of objects+top_tags weight) |
+| Nature dominance photo threshold | 0.40 (40% of photos) |
 | Document dominance threshold | 70% |
 | Home interior dominance threshold | 65% |
 

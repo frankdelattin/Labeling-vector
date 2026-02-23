@@ -81,6 +81,22 @@ public class EventTypeScorer {
     private static final double CROSS_SUPPRESSION_FACTOR = 0.30; // reduce competing type by 30%
     private static final double CROSS_SUPPRESSION_THRESHOLD = 0.25; // tag must be in >=25% of photos
 
+    // Horse tags for cross-suppression of Motorsports
+    private static final Set<String> HORSE_TAGS = Set.of(
+        "horse", "pony", "horseback riding", "saddle", "riding helmet", "stable", "paddock", "riding arena"
+    );
+    private static final double HORSE_MOTORSPORT_SUPPRESSION_FACTOR = 0.70; // reduce Motorsport by 70% when horses present
+    private static final double HORSE_SUPPRESSION_THRESHOLD = 0.30; // horse tags must be in >=30% of photos
+
+    // Nature's Beauty subject tags — used for concentration-based dominance check
+    // These are the specific nature-subject tags we look for in objects + top_tags categories
+    private static final Set<String> NATURE_SUBJECT_TAGS = Set.of(
+        "flower", "insect", "butterfly", "bird", "mushroom", "plant", "wildlife",
+        "snail", "frog", "lizard", "duck", "swan", "tree", "grass"
+    );
+    private static final double NATURE_DOMINANCE_CONCENTRATION = 0.50; // >=50% of tag weight in objects+top_tags must be nature subjects
+    private static final double NATURE_DOMINANCE_PHOTO_THRESHOLD = 0.40; // >=40% of photos must qualify
+
     // Document dominance tags (strict: only recognized document OBJECTS, not text/signage properties)
     private static final Set<String> DOCUMENT_TAGS = Set.of(
         "document", "paper", "notebook", "whiteboard", "screenshot"
@@ -144,6 +160,8 @@ public class EventTypeScorer {
         int selfiePhotos = 0;       // photos with selfie property tag
         int bridgePhotos = 0;       // photos with bridge-related tags
         int weddingDressPhotos = 0;  // photos with wedding dress tag
+        int horsePhotos = 0;        // photos with horse-related tags
+        int natureDominancePhotos = 0; // photos where nature subjects dominate objects+top_tags
 
         for (Photo photo : cluster.getPhotos()) {
             if (photo.getMetadata() == null) continue;
@@ -185,6 +203,31 @@ public class EventTypeScorer {
             if (photoTags.contains("selfie")) selfiePhotos++;
             if (photoTags.stream().anyMatch(BRIDGE_TAGS::contains)) bridgePhotos++;
             if (photoTags.stream().anyMatch(WEDDING_DRESS_TAGS::contains)) weddingDressPhotos++;
+            if (photoTags.stream().anyMatch(HORSE_TAGS::contains)) horsePhotos++;
+
+            // Nature dominance check: concentration of nature-subject tags in objects + top_tags
+            // For this photo, compute what fraction of its objects+top_tags scores are nature subjects
+            if (photo.getMetadata() != null) {
+                double natureWeight = 0.0;
+                double totalWeight = 0.0;
+                for (LabelHit h : photo.getMetadata().getObjects()) {
+                    double s = h.getScore();
+                    totalWeight += s;
+                    if (NATURE_SUBJECT_TAGS.contains(h.getLabel().toLowerCase())) {
+                        natureWeight += s;
+                    }
+                }
+                for (LabelHit h : photo.getMetadata().getTopTags()) {
+                    double s = h.getScore();
+                    totalWeight += s;
+                    if (NATURE_SUBJECT_TAGS.contains(h.getLabel().toLowerCase())) {
+                        natureWeight += s;
+                    }
+                }
+                if (totalWeight > 0 && (natureWeight / totalWeight) >= NATURE_DOMINANCE_CONCENTRATION) {
+                    natureDominancePhotos++;
+                }
+            }
         }
 
         if (photoCount == 0) {
@@ -246,7 +289,7 @@ public class EventTypeScorer {
         logger.debug("Cluster {}: {} weighted tags across {} photos, " +
             "activities={}, scenes={}, objects={} ({}>=60%), top_tags={}, " +
             "bicycle={}/{}, camping={}/{}, document={}/{}, homeInterior={}/{}, " +
-            "picnicValid={}/{}, top weighted: {}",
+            "picnicValid={}/{}, horse={}/{}, natureDom={}/{}, top weighted: {}",
             cluster.getId(), sorted.size(), photoCount,
             activityCounts.size(), sceneCounts.size(), objectCounts.size(),
             objectCounts.entrySet().stream()
@@ -255,6 +298,7 @@ public class EventTypeScorer {
             bicyclePhotos, photoCount, campingPhotos, photoCount,
             documentPhotos, photoCount, homeInteriorPhotos, photoCount,
             picnicValidPhotos, photoCount,
+            horsePhotos, photoCount, natureDominancePhotos, photoCount,
             topN(sorted, 10));
 
         WeightResult wr = new WeightResult(sorted, tagCounts, sceneCounts,
@@ -267,6 +311,8 @@ public class EventTypeScorer {
         wr.selfieRatio = (double) selfiePhotos / photoCount;
         wr.bridgeRatio = (double) bridgePhotos / photoCount;
         wr.weddingDressRatio = (double) weddingDressPhotos / photoCount;
+        wr.horseRatio = (double) horsePhotos / photoCount;
+        wr.natureDominanceRatio = (double) natureDominancePhotos / photoCount;
         return wr;
     }
 
@@ -345,6 +391,29 @@ public class EventTypeScorer {
                     logger.debug("Wedding capped at {} (was {}): wedding dress ratio {}% < {}% threshold",
                         WEDDING_CAP_WITHOUT_DRESS, weddingScore,
                         (int)(wr.weddingDressRatio * 100), (int)(WEDDING_DRESS_PROMINENCE_THRESHOLD * 100));
+                }
+            }
+
+            // Horse cross-suppression: heavily reduce Motorsport when horses are present
+            if (wr.horseRatio >= HORSE_SUPPRESSION_THRESHOLD) {
+                Double motorsportScore = scores.get("Motorsport");
+                if (motorsportScore != null && motorsportScore > 0) {
+                    double suppressed = motorsportScore * (1.0 - HORSE_MOTORSPORT_SUPPRESSION_FACTOR);
+                    scores.put("Motorsport", suppressed);
+                    logger.debug("Cross-suppression: Motorsport {} -> {} (horse ratio {}%)",
+                        motorsportScore, suppressed, (int)(wr.horseRatio * 100));
+                }
+            }
+
+            // Nature's Beauty dominance: boost when >=40% of photos have nature-subject concentration
+            if (wr.natureDominanceRatio >= NATURE_DOMINANCE_PHOTO_THRESHOLD) {
+                Double natureBeautyScore = scores.get("Nature's Beauty");
+                if (natureBeautyScore != null) {
+                    double maxScore = scores.values().stream().mapToDouble(Double::doubleValue).max().orElse(0);
+                    double boosted = Math.max(natureBeautyScore, maxScore + 5.0);
+                    scores.put("Nature's Beauty", boosted);
+                    logger.debug("Nature dominance: boosting Nature's Beauty {} -> {} (dominance ratio {}%)",
+                        natureBeautyScore, boosted, (int)(wr.natureDominanceRatio * 100));
                 }
             }
 
@@ -428,7 +497,7 @@ public class EventTypeScorer {
             .collect(Collectors.joining(", "));
     }
 
-    // --- Event Type Definitions (31 types) ---
+    // --- Event Type Definitions (33 types) ---
 
     private static List<EventType> buildEventTypes() {
         List<EventType> types = new ArrayList<>();
@@ -738,6 +807,27 @@ public class EventTypeScorer {
             Map.entry("bedroom", 1.5), Map.entry("bathroom", 1.0)
         )));
 
+        types.add(new EventType("Horse Riding", Map.ofEntries(
+            Map.entry("horseback riding", 3.5), Map.entry("horse", 3.0),
+            Map.entry("pony", 2.5), Map.entry("saddle", 2.5),
+            Map.entry("riding helmet", 2.5), Map.entry("stable", 2.5),
+            Map.entry("paddock", 2.5), Map.entry("riding arena", 2.5),
+            Map.entry("animals", 1.5), Map.entry("nature", 1.0),
+            Map.entry("outdoor", 1.0), Map.entry("countryside", 1.0)
+        )));
+
+        types.add(new EventType("Nature's Beauty", Map.ofEntries(
+            Map.entry("flower", 3.0), Map.entry("insect", 3.0),
+            Map.entry("butterfly", 3.0), Map.entry("mushroom", 3.0),
+            Map.entry("bird", 2.5), Map.entry("plant", 2.5),
+            Map.entry("snail", 2.5), Map.entry("frog", 2.5),
+            Map.entry("lizard", 2.5), Map.entry("duck", 2.0),
+            Map.entry("swan", 2.0), Map.entry("close-up", 2.0),
+            Map.entry("macro", 2.0), Map.entry("nature", 1.5),
+            Map.entry("botanical garden", 2.0), Map.entry("garden", 1.5),
+            Map.entry("natural setting", 1.5), Map.entry("animals", 1.0)
+        )));
+
         return types;
     }
 
@@ -775,6 +865,8 @@ public class EventTypeScorer {
         public double selfieRatio;
         public double bridgeRatio;
         public double weddingDressRatio;
+        public double horseRatio;
+        public double natureDominanceRatio;
 
         WeightResult(Map<String, Double> weightedTags,
                      Map<String, Integer> tagCounts, Map<String, Integer> sceneCounts,
