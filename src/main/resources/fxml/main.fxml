@@ -15,8 +15,12 @@
             
             <HBox spacing="10" alignment="CENTER_LEFT">
                 <TextField fx:id="folderPathField" HBox.hgrow="ALWAYS" 
-                           promptText="Select a folder containing photos..."/>
+                           promptText="Select a local folder containing photos..."/>
                 <Button fx:id="browseButton" text="Browse" onAction="#onBrowse"/>
+                <Separator orientation="VERTICAL"/>
+                <Button fx:id="dropboxButton" text="Connect Dropbox" onAction="#onDropboxConnect" 
+                        styleClass="dropbox-button"/>
+                <Label fx:id="dropboxStatusLabel" text="" styleClass="hint-label"/>
             </HBox>
             
             <HBox spacing="20" alignment="CENTER_LEFT">

@@ -2,6 +2,7 @@ package com.labelingvector.ui;
 
 import com.labelingvector.clip.ClipModel;
 import com.labelingvector.clip.TextEmbeddings;
+import com.labelingvector.dropbox.*;
 import com.labelingvector.model.Cluster;
 import com.labelingvector.model.Photo;
 import com.labelingvector.service.*;
@@ -64,6 +65,8 @@ public class MainController {
     @FXML private Spinner<Integer> timeGapSpinner;
     @FXML private Spinner<Integer> geoDistanceSpinner;
     @FXML private Spinner<Integer> minPhotosSpinner;
+    @FXML private Button dropboxButton;
+    @FXML private Label dropboxStatusLabel;
     
     private Stage stage;
     private ClipModel clipModel;
@@ -81,6 +84,14 @@ public class MainController {
     private boolean sequenceRunning = false;
     private boolean loadedFromCache = false;
     private List<PhotoTile> currentTiles = new ArrayList<>();
+    
+    // Dropbox integration
+    private DropboxAuthService dropboxAuth;
+    private DropboxApiClient dropboxApi;
+    private DropboxDatabase dropboxDb;
+    private DropboxSyncService dropboxSync;
+    private DropboxPipelineAdapter dropboxPipeline;
+    private boolean dropboxConnected = false;
     
     @FXML
     public void initialize() {
@@ -163,6 +174,312 @@ public class MainController {
         }
     }
     
+    @FXML
+    private void onDropboxConnect() {
+        logger.info("[DROPBOX-UI] ========== onDropboxConnect clicked ==========");
+        if (dropboxConnected) {
+            logger.info("[DROPBOX-UI] Already connected, showing options dialog");
+            // Already connected — offer to sync or disconnect
+            Alert choice = new Alert(Alert.AlertType.CONFIRMATION);
+            choice.setTitle("Dropbox Connected");
+            choice.setHeaderText("Dropbox is connected.");
+            choice.setContentText("Choose an action:");
+            ButtonType syncBtn = new ButtonType("Sync & Process");
+            ButtonType disconnectBtn = new ButtonType("Disconnect");
+            ButtonType cancelBtn = new ButtonType("Cancel", ButtonBar.ButtonData.CANCEL_CLOSE);
+            choice.getButtonTypes().setAll(syncBtn, disconnectBtn, cancelBtn);
+            choice.showAndWait().ifPresent(response -> {
+                if (response == syncBtn) {
+                    runDropboxSync();
+                } else if (response == disconnectBtn) {
+                    disconnectDropbox();
+                }
+            });
+            return;
+        }
+
+        // Initialize auth service
+        if (dropboxAuth == null) {
+            dropboxAuth = new DropboxAuthService();
+            logger.info("[DROPBOX-UI] Created new DropboxAuthService");
+        }
+
+        // Check if we already have a valid token
+        if (dropboxAuth.isAuthenticated()) {
+            logger.info("[DROPBOX-UI] Already have valid token, skipping OAuth flow");
+            onDropboxAuthenticated();
+            return;
+        }
+
+        // Start OAuth flow
+        logger.info("[DROPBOX-UI] Starting OAuth PKCE flow...");
+        String authUrl = dropboxAuth.getAuthorizationUrl();
+        logger.info("[DROPBOX-UI] Auth URL generated, opening browser...");
+
+        // Open browser for user to authorize
+        try {
+            java.awt.Desktop.getDesktop().browse(java.net.URI.create(authUrl));
+        } catch (Exception e) {
+            logger.error("Failed to open browser: {}", e.getMessage());
+        }
+
+        // Ask user to paste the authorization code
+        TextInputDialog dialog = new TextInputDialog();
+        dialog.setTitle("Dropbox Authorization");
+        dialog.setHeaderText("Authorize Dropbox Access");
+        dialog.setContentText("After authorizing in your browser, paste the code here:");
+        dialog.getEditor().setPromptText("Authorization code...");
+
+        dialog.showAndWait().ifPresent(code -> {
+            if (code.isBlank()) return;
+            Task<Void> authTask = new Task<>() {
+                @Override
+                protected Void call() throws Exception {
+                    updateMessage("Exchanging authorization code...");
+                    dropboxAuth.exchangeCode(code);
+                    return null;
+                }
+            };
+            authTask.setOnSucceeded(e -> onDropboxAuthenticated());
+            authTask.setOnFailed(e -> {
+                logger.error("Dropbox auth failed", authTask.getException());
+                showAlert("Dropbox authentication failed: " + authTask.getException().getMessage());
+                Platform.runLater(() -> statusLabel.setText("Dropbox auth failed"));
+            });
+            authTask.messageProperty().addListener((obs, o, n) -> Platform.runLater(() -> statusLabel.setText(n)));
+            new Thread(authTask, "dropbox-auth").start();
+        });
+    }
+
+    private void onDropboxAuthenticated() {
+        logger.info("[DROPBOX-UI] ========== onDropboxAuthenticated ==========");
+        dropboxConnected = true;
+        dropboxApi = new DropboxApiClient(dropboxAuth);
+
+        Platform.runLater(() -> {
+            dropboxButton.setText("Dropbox ✓");
+            dropboxButton.getStyleClass().add("dropbox-connected");
+        });
+
+        // Try to get account name
+        Task<String> nameTask = new Task<>() {
+            @Override
+            protected String call() throws Exception {
+                return dropboxApi.getAccountName();
+            }
+        };
+        nameTask.setOnSucceeded(e -> Platform.runLater(() -> {
+            dropboxStatusLabel.setText("Connected: " + nameTask.getValue());
+            statusLabel.setText("Dropbox connected as " + nameTask.getValue());
+            logger.info("[DROPBOX-UI] Connected as: {}", nameTask.getValue());
+        }));
+        nameTask.setOnFailed(e -> Platform.runLater(() -> {
+            dropboxStatusLabel.setText("Connected");
+            statusLabel.setText("Dropbox connected");
+            logger.info("[DROPBOX-UI] Connected (name lookup failed)");
+        }));
+        new Thread(nameTask, "dropbox-name").start();
+
+        // Ask user to pick a folder
+        promptDropboxFolder();
+    }
+
+    private void promptDropboxFolder() {
+        logger.info("[DROPBOX-UI] Prompting user for Dropbox folder path...");
+        TextInputDialog dialog = new TextInputDialog("/Photos");
+        dialog.setTitle("Dropbox Folder");
+        dialog.setHeaderText("Enter the Dropbox folder path to process");
+        dialog.setContentText("Folder path:");
+        dialog.getEditor().setPromptText("/Photos/Vacation2024");
+
+        dialog.showAndWait().ifPresent(folderPath -> {
+            if (folderPath.isBlank()) return;
+            logger.info("[DROPBOX-UI] User selected folder: {}", folderPath);
+            folderPathField.setText("[Dropbox] " + folderPath);
+            initDropboxDatabase(folderPath);
+            runDropboxSyncWithPath(folderPath);
+        });
+    }
+
+    private void initDropboxDatabase(String dropboxFolderPath) {
+        logger.info("[DROPBOX-UI] Initializing database for folder: {}", dropboxFolderPath);
+        try {
+            Path dbDir = Path.of(System.getProperty("user.home"), ".labeling-vector", "dropbox-cache");
+            java.nio.file.Files.createDirectories(dbDir);
+
+            // Use folder name as DB name
+            String safeName = dropboxFolderPath.replaceAll("[^a-zA-Z0-9]", "_");
+            if (safeName.startsWith("_")) safeName = safeName.substring(1);
+            if (safeName.isEmpty()) safeName = "root";
+
+            Path dbPath = dbDir.resolve(safeName + ".db");
+            Path thumbDir = dbDir.resolve(safeName + "_thumbs");
+
+            if (dropboxDb != null) dropboxDb.close();
+            dropboxDb = new DropboxDatabase(dbPath);
+            dropboxDb.open();
+
+            dropboxSync = new DropboxSyncService(dropboxApi, dropboxDb, thumbDir);
+            dropboxSync.setProgressCallback(progress -> Platform.runLater(() -> {
+                statusLabel.setText(progress.message);
+                logger.debug("[DROPBOX-UI] Progress: {}", progress);
+                if (progress.total > 0) {
+                    double pct = (double)(progress.thumbOk + progress.embedOk + progress.clustered) / (progress.total * 3);
+                    progressBar.setProgress(pct);
+                }
+            }));
+
+            logger.info("[DROPBOX-UI] Database initialized: {}", dbPath);
+            logger.info("[DROPBOX-UI] Thumbnail cache dir: {}", thumbDir);
+        } catch (Exception e) {
+            logger.error("Failed to init Dropbox database", e);
+            showAlert("Failed to initialize Dropbox database: " + e.getMessage());
+        }
+    }
+
+    private void runDropboxSync() {
+        logger.info("[DROPBOX-UI] ========== runDropboxSync (re-sync) ==========");
+        if (dropboxSync == null || dropboxDb == null) {
+            showAlert("Dropbox not initialized. Connect first.");
+            return;
+        }
+
+        String folderPath;
+        try {
+            folderPath = dropboxDb.getSyncState("folder_path");
+        } catch (Exception e) {
+            folderPath = null;
+        }
+
+        if (folderPath == null) {
+            logger.warn("[DROPBOX-UI] No folder_path in DB, prompting user...");
+            promptDropboxFolder();
+            return;
+        }
+
+        logger.info("[DROPBOX-UI] Re-syncing folder: {}", folderPath);
+        startDropboxSyncTask(folderPath);
+    }
+
+    private void runDropboxSyncWithPath(String folderPath) {
+        logger.info("[DROPBOX-UI] ========== runDropboxSyncWithPath: {} ==========", folderPath);
+        if (dropboxSync == null || dropboxDb == null) {
+            showAlert("Dropbox not initialized. Connect first.");
+            return;
+        }
+        startDropboxSyncTask(folderPath);
+    }
+
+    private void startDropboxSyncTask(String folderPath) {
+        progressBar.setVisible(true);
+        progressBar.setProgress(-1); // indeterminate
+        loadButton.setDisable(true);
+        dropboxButton.setDisable(true);
+
+        Task<List<Cluster>> syncTask = new Task<>() {
+            @Override
+            protected List<Cluster> call() throws Exception {
+                // Phase 1: Discover items
+                updateMessage("Phase 1/4: Discovering files in Dropbox folder '" + folderPath + "'...");
+                int discovered = dropboxSync.discoverItems(folderPath);
+                updateMessage("Phase 2/4: Found " + discovered + " images. Downloading thumbnails...");
+
+                // Phase 2: Download thumbnails
+                int thumbs = dropboxSync.downloadThumbnails();
+                updateMessage("Phase 3/4: Downloaded " + thumbs + " thumbnails. Initializing CLIP model...");
+
+                // Ensure CLIP model is ready
+                if (!modelInitialized) {
+                    initializeModel();
+                }
+
+                // Phase 3: Compute embeddings via pipeline adapter
+                updateMessage("Phase 3/4: Computing embeddings (this may take a while)...");
+                EventTypeScorer scorer = new EventTypeScorer();
+                dropboxPipeline = new DropboxPipelineAdapter(
+                        dropboxDb, clipModel, textEmbeddings,
+                        labelingService, scorer, clusterDescriber,
+                        clusteringService,
+                        Path.of(System.getProperty("user.home"), ".labeling-vector", "dropbox-cache"));
+
+                int embeds = dropboxSync.computeEmbeddings(dropboxPipeline.createEmbedder());
+                updateMessage("Phase 4/4: Computed " + embeds + " embeddings. Clustering & labeling...");
+
+                // Phase 4: Cluster and label
+                List<Cluster> result = dropboxPipeline.clusterAndLabel();
+                updateMessage("Done: " + result.size() + " clusters from " + embeds + " photos");
+                return result;
+            }
+        };
+
+        syncTask.messageProperty().addListener((obs, o, n) -> Platform.runLater(() -> {
+            statusLabel.setText(n);
+            logger.info("[DROPBOX-UI] Sync status: {}", n);
+        }));
+
+        syncTask.setOnSucceeded(e -> Platform.runLater(() -> {
+            List<Cluster> result = syncTask.getValue();
+            clusters.clear();
+            clusters.addAll(result);
+            progressBar.setVisible(false);
+            loadButton.setDisable(false);
+            dropboxButton.setDisable(false);
+            runButton.setDisable(false);
+            runSequenceButton.setDisable(false);
+            loadedFromCache = true;
+            // Set currentPhotoFolder to the thumbnail cache dir so cache saving works
+            currentPhotoFolder = Path.of(System.getProperty("user.home"),
+                    ".labeling-vector", "dropbox-cache");
+            statusLabel.setText("Dropbox sync complete: " + result.size() + " clusters");
+            logger.info("[DROPBOX-UI] Dropbox sync complete: {} clusters, loadedFromCache=true, currentPhotoFolder={}",
+                    result.size(), currentPhotoFolder);
+        }));
+
+        syncTask.setOnFailed(e -> Platform.runLater(() -> {
+            progressBar.setVisible(false);
+            loadButton.setDisable(false);
+            dropboxButton.setDisable(false);
+            Throwable ex = syncTask.getException();
+            logger.error("[DROPBOX-UI] Dropbox sync failed", ex);
+            statusLabel.setText("Dropbox sync failed: " + ex.getMessage());
+            showAlert("Dropbox sync failed:\n" + ex.getMessage());
+        }));
+
+        new Thread(syncTask, "dropbox-sync").start();
+    }
+
+    private void initializeModel() throws Exception {
+        if (modelInitialized) return;
+        logger.info("[DROPBOX-UI] Initializing CLIP model for Dropbox pipeline...");
+        long start = System.currentTimeMillis();
+        clipModel = new ClipModel();
+        clipModel.initialize();
+        textEmbeddings = new TextEmbeddings();
+        textEmbeddings.loadFromResources();
+        labelingService = new LabelingService(clipModel, textEmbeddings);
+        modelInitialized = true;
+        logger.info("[DROPBOX-UI] CLIP model initialized in {}ms", System.currentTimeMillis() - start);
+    }
+
+    private void disconnectDropbox() {
+        logger.info("[DROPBOX-UI] ========== disconnectDropbox ==========");
+        if (dropboxAuth != null) dropboxAuth.disconnect();
+        if (dropboxDb != null) dropboxDb.close();
+        dropboxConnected = false;
+        dropboxAuth = null;
+        dropboxApi = null;
+        dropboxDb = null;
+        dropboxSync = null;
+        dropboxPipeline = null;
+        Platform.runLater(() -> {
+            dropboxButton.setText("Connect Dropbox");
+            dropboxButton.getStyleClass().remove("dropbox-connected");
+            dropboxStatusLabel.setText("");
+            statusLabel.setText("Dropbox disconnected");
+            logger.info("[DROPBOX-UI] Disconnected");
+        });
+    }
+
     @FXML
     private void onLoad() {
         String folderPath = folderPathField.getText();

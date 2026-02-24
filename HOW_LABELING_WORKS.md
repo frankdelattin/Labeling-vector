@@ -218,30 +218,71 @@ City is NOT appended for event types where location is irrelevant:
 
 ---
 
+## Step 10: Dropbox Cloud Processing (Alternative to Local Folder)
+
+Instead of selecting a local photo folder (Step 1), users can connect their **Dropbox** account and process cloud-stored photos without downloading the full-resolution originals.
+
+### How it works
+
+1. **OAuth2 Authentication**: The app opens a browser for Dropbox authorization. The user pastes the auth code back into the app.
+
+2. **Folder Discovery**: The app recursively lists all image files in the selected Dropbox folder using the Dropbox API v2 (`/files/list_folder`).
+
+3. **Thumbnail Download**: Instead of downloading full-resolution photos (~5 MB each), the app downloads **640×480 JPEG thumbnails** (~28 KB each) using Dropbox's thumbnail API. This reduces a ~52 GB folder to ~270 MB of downloads.
+
+4. **CLIP Embedding**: Each thumbnail is processed through the same CLIP pipeline as local photos, generating a 512-dimensional embedding vector.
+
+5. **Timestamp Handling**:
+   - Dropbox provides `client_modified` in **UTC**
+   - The app converts this to **local timezone** (Europe/Brussels) before clustering
+   - Photos without a valid timestamp are **skipped** (not added to any cluster)
+
+6. **Clustering & Labeling**: The same `ClusteringService` and `LabelingService` from Steps 1-9 are used. The only difference is that the input photos are thumbnails from Dropbox instead of local files.
+
+### Incremental Processing
+
+All processing is **incremental** via a local SQLite database. Each photo progresses through statuses:
+- `DISCOVERED` → `THUMB_OK` → `EMBED_OK` → `CLUSTERED`
+
+Re-syncing only processes new or failed items. Thumbnails, embeddings, and metadata are cached locally and reused.
+
+### Storage Efficiency
+
+| | Original Folder | Dropbox Processing |
+|---|---|---|
+| Data needed | ~52 GB (full photos) | ~275 MB traffic + ~303 MB local cache |
+| Reduction | — | **~99.4% less storage** |
+
+---
+
 ## Summary: The Complete Flow
 
 ```
-Photos grouped by time + location
-         ↓
-Each photo → CLIP AI → 512-number vector
-         ↓
-Vector compared to hundreds of text labels
-         ↓
-Tags extracted per photo (5 categories, with thresholds)
-         ↓
-Tags counted across all photos in the cluster
-         ↓
-Counts normalized (÷ total photos) and weighted (× category multiplier)
-         ↓
-33 event types scored (tag weights × indicator importance)
-         ↓
-Cross-suppression, wedding dress, horse, nature dominance rules applied
-         ↓
-Title set built: top scorer + close runners-up + selfie rule
-         ↓
-Joined title lookup (2-3 title combos → single descriptive name)
-         ↓
-"Food"/"food" replaced with Breakfast/Lunch/Dinner (capitalized)
-         ↓
-City name appended from GPS reverse geocoding (English only)
+LOCAL FOLDER                    OR     DROPBOX CLOUD
+  Photos on disk                        OAuth2 → folder discovery
+  EXIF metadata read                    Thumbnail download (640×480)
+         ↓                                       ↓
+         └──────────── Photos grouped by time + location ────────────┘
+                                    ↓
+                  Each photo → CLIP AI → 512-number vector
+                                    ↓
+                  Vector compared to hundreds of text labels
+                                    ↓
+                  Tags extracted per photo (5 categories, with thresholds)
+                                    ↓
+                  Tags counted across all photos in the cluster
+                                    ↓
+                  Counts normalized (÷ total photos) and weighted (× category multiplier)
+                                    ↓
+                  33 event types scored (tag weights × indicator importance)
+                                    ↓
+                  Cross-suppression, wedding dress, horse, nature dominance rules applied
+                                    ↓
+                  Title set built: top scorer + close runners-up + selfie rule
+                                    ↓
+                  Joined title lookup (2-3 title combos → single descriptive name)
+                                    ↓
+                  "Food"/"food" replaced with Breakfast/Lunch/Dinner (capitalized)
+                                    ↓
+                  City name appended from GPS reverse geocoding (English only)
 ```

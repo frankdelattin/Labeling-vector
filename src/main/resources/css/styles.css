@@ -69,6 +69,24 @@
     -fx-text-fill: #757575;
 }
 
+.dropbox-button {
+    -fx-background-color: #0061FF;
+    -fx-text-fill: white;
+    -fx-font-weight: bold;
+}
+
+.dropbox-button:hover {
+    -fx-background-color: #004FD4;
+}
+
+.dropbox-connected {
+    -fx-background-color: #4CAF50;
+}
+
+.dropbox-connected:hover {
+    -fx-background-color: #388E3C;
+}
+
 /* Text Fields */
 .text-field {
     -fx-padding: 8;

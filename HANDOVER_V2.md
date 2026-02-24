@@ -48,6 +48,12 @@ src/main/java/com/labelingvector/
 │   ├── ClipModel.java                # Loads clip-vision.pt, generates 512-dim image embeddings
 │   ├── SimilarityScorer.java         # Cosine similarity between image and text embeddings
 │   └── TextEmbeddings.java           # Loads pre-computed text embeddings from resources
+├── dropbox/
+│   ├── DropboxAuthService.java       # OAuth2 PKCE auth, token persistence
+│   ├── DropboxApiClient.java         # Dropbox API v2 HTTP client
+│   ├── DropboxDatabase.java          # SQLite DB for item tracking
+│   ├── DropboxSyncService.java       # Discovery → thumbnails → embeddings
+│   └── DropboxPipelineAdapter.java   # Bridges Dropbox items to ClusteringService
 ├── model/
 │   ├── Cluster.java                  # Group of photos with scores, title, time range
 │   ├── ImageMetadata.java            # Per-photo tag results (5 categories + quality/color/debug)

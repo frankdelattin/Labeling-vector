@@ -9,6 +9,8 @@ module com.labelingvector {
     requires ai.djl.tokenizers;
     requires metadata.extractor;
     requires java.desktop;
+    requires java.net.http;
+    requires java.sql;
     
     uses ai.djl.repository.zoo.ZooProvider;
     uses ai.djl.engine.EngineProvider;
@@ -18,6 +20,7 @@ module com.labelingvector {
     opens com.labelingvector.model to com.google.gson;
     opens com.labelingvector.service to com.google.gson;
     opens com.labelingvector.clip to com.google.gson;
+    opens com.labelingvector.dropbox to com.google.gson;
     
     exports com.labelingvector;
     exports com.labelingvector.ui;
@@ -25,4 +28,5 @@ module com.labelingvector {
     exports com.labelingvector.service;
     exports com.labelingvector.clip;
     exports com.labelingvector.util;
+    exports com.labelingvector.dropbox;
 }
