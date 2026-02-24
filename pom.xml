@@ -49,10 +49,10 @@
             <artifactId>pytorch-engine</artifactId>
             <version>${djl.version}</version>
         </dependency>
-        <!-- PyTorch native libs - GPU (CUDA) support -->
+        <!-- PyTorch native libs - CPU only (lightweight, ~80MB vs ~800MB for CUDA) -->
         <dependency>
             <groupId>ai.djl.pytorch</groupId>
-            <artifactId>pytorch-native-cu121</artifactId>
+            <artifactId>pytorch-native-cpu</artifactId>
             <version>2.1.1</version>
             <classifier>win-x86_64</classifier>
             <scope>runtime</scope>
@@ -137,6 +137,35 @@
                         <option>-Xms1g</option>
                     </options>
                 </configuration>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <version>3.3.0</version>
+                <configuration>
+                    <archive>
+                        <manifest>
+                            <addClasspath>true</addClasspath>
+                            <classpathPrefix>lib/</classpathPrefix>
+                        </manifest>
+                    </archive>
+                </configuration>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-dependency-plugin</artifactId>
+                <version>3.6.1</version>
+                <executions>
+                    <execution>
+                        <id>copy-dependencies</id>
+                        <phase>package</phase>
+                        <goals><goal>copy-dependencies</goal></goals>
+                        <configuration>
+                            <outputDirectory>${project.build.directory}/lib</outputDirectory>
+                            <includeScope>runtime</includeScope>
+                        </configuration>
+                    </execution>
+                </executions>
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>

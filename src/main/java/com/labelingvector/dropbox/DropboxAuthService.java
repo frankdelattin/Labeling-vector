@@ -36,8 +36,10 @@ public class DropboxAuthService {
     private static final String AUTH_URL = "https://www.dropbox.com/oauth2/authorize";
     private static final String TOKEN_URL = "https://api.dropboxapi.com/oauth2/token";
 
-    private static final Path TOKEN_FILE = Path.of(System.getProperty("user.home"),
-            ".labeling-vector", "dropbox_token.properties");
+    private static final Path TOKEN_DIR = Path.of(System.getProperty("user.home"),
+            ".labeling-vector");
+    private static final String TOKEN_PREFIX = "dropbox_token_";
+    private static final String TOKEN_SUFFIX = ".properties";
 
     private final HttpClient httpClient;
     private final Gson gson = new Gson();
@@ -46,9 +48,59 @@ public class DropboxAuthService {
     private String refreshToken;
     private Instant tokenExpiry;
     private String codeVerifier;
+    private final String accountId;
+    private final Path tokenFile;
 
-    public DropboxAuthService() {
+    /**
+     * Create an auth service for a specific Dropbox account.
+     * @param accountId user-provided identifier (e.g. email). Used to key the token file.
+     */
+    public DropboxAuthService(String accountId) {
         this.httpClient = HttpClient.newBuilder().build();
+        this.accountId = accountId;
+        String safeId = accountId.replaceAll("[^a-zA-Z0-9@._-]", "_");
+        this.tokenFile = TOKEN_DIR.resolve(TOKEN_PREFIX + safeId + TOKEN_SUFFIX);
+        logger.info("[AUTH] Created auth service for account '{}' (token file: {})", accountId, tokenFile.getFileName());
+    }
+
+    /**
+     * @deprecated Use DropboxAuthService(String accountId) for multi-account support.
+     */
+    @Deprecated
+    public DropboxAuthService() {
+        this("default");
+    }
+
+    /**
+     * Get the account identifier this auth service was created for.
+     */
+    public String getAccountId() {
+        return accountId;
+    }
+
+    /**
+     * List all saved Dropbox account identifiers on this machine.
+     * Returns the account IDs (extracted from token filenames).
+     */
+    public static java.util.List<String> listSavedAccounts() {
+        java.util.List<String> accounts = new java.util.ArrayList<>();
+        try {
+            if (Files.exists(TOKEN_DIR)) {
+                Files.list(TOKEN_DIR)
+                        .filter(p -> p.getFileName().toString().startsWith(TOKEN_PREFIX)
+                                && p.getFileName().toString().endsWith(TOKEN_SUFFIX))
+                        .forEach(p -> {
+                            String name = p.getFileName().toString();
+                            String id = name.substring(TOKEN_PREFIX.length(),
+                                    name.length() - TOKEN_SUFFIX.length());
+                            if (!id.isEmpty()) accounts.add(id);
+                        });
+            }
+        } catch (IOException e) {
+            logger.warn("[AUTH] Failed to list saved accounts: {}", e.getMessage());
+        }
+        logger.debug("[AUTH] Found {} saved accounts: {}", accounts.size(), accounts);
+        return accounts;
     }
 
     /**
@@ -92,11 +144,11 @@ public class DropboxAuthService {
     }
 
     /**
-     * Generate the authorization URL for the user to visit.
+     * Generate the authorization URL for the user to visit (manual code paste fallback).
      * Returns the URL to open in a browser.
      */
     public String getAuthorizationUrl() {
-        logger.info("[AUTH] Generating authorization URL (PKCE)...");
+        logger.info("[AUTH] Generating authorization URL (PKCE, no redirect)...");
         codeVerifier = generateCodeVerifier();
         String codeChallenge = generateCodeChallenge(codeVerifier);
         logger.debug("[AUTH] Code verifier length={}, challenge={}", codeVerifier.length(), codeChallenge.substring(0, 8) + "...");
@@ -104,6 +156,25 @@ public class DropboxAuthService {
         return AUTH_URL
                 + "?client_id=" + APP_KEY
                 + "&response_type=code"
+                + "&code_challenge=" + codeChallenge
+                + "&code_challenge_method=S256"
+                + "&token_access_type=offline";
+    }
+
+    /**
+     * Generate the authorization URL WITH redirect_uri so the browser auto-redirects
+     * to our localhost callback server. This is the preferred flow.
+     */
+    public String getAuthorizationUrlWithRedirect() {
+        logger.info("[AUTH] Generating authorization URL (PKCE + redirect)...");
+        codeVerifier = generateCodeVerifier();
+        String codeChallenge = generateCodeChallenge(codeVerifier);
+        logger.debug("[AUTH] Code verifier length={}, challenge={}", codeVerifier.length(), codeChallenge.substring(0, 8) + "...");
+
+        return AUTH_URL
+                + "?client_id=" + APP_KEY
+                + "&response_type=code"
+                + "&redirect_uri=" + URLEncoder.encode(REDIRECT_URI, StandardCharsets.UTF_8)
                 + "&code_challenge=" + codeChallenge
                 + "&code_challenge_method=S256"
                 + "&token_access_type=offline";
@@ -121,7 +192,8 @@ public class DropboxAuthService {
         String body = "code=" + URLEncoder.encode(authCode.trim(), StandardCharsets.UTF_8)
                 + "&grant_type=authorization_code"
                 + "&client_id=" + APP_KEY
-                + "&code_verifier=" + codeVerifier;
+                + "&code_verifier=" + codeVerifier
+                + "&redirect_uri=" + URLEncoder.encode(REDIRECT_URI, StandardCharsets.UTF_8);
 
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(TOKEN_URL))
@@ -187,7 +259,7 @@ public class DropboxAuthService {
         refreshToken = null;
         tokenExpiry = null;
         try {
-            Files.deleteIfExists(TOKEN_FILE);
+            Files.deleteIfExists(tokenFile);
         } catch (IOException e) {
             logger.warn("Failed to delete token file: {}", e.getMessage());
         }
@@ -198,25 +270,25 @@ public class DropboxAuthService {
 
     private void saveToken() {
         try {
-            Files.createDirectories(TOKEN_FILE.getParent());
+            Files.createDirectories(tokenFile.getParent());
             Properties props = new Properties();
             if (accessToken != null) props.setProperty("access_token", accessToken);
             if (refreshToken != null) props.setProperty("refresh_token", refreshToken);
             if (tokenExpiry != null) props.setProperty("token_expiry", tokenExpiry.toString());
-            try (OutputStream out = Files.newOutputStream(TOKEN_FILE)) {
-                props.store(out, "Dropbox OAuth tokens");
+            try (OutputStream out = Files.newOutputStream(tokenFile)) {
+                props.store(out, "Dropbox OAuth tokens for " + accountId);
             }
-            logger.debug("Token saved to {}", TOKEN_FILE);
+            logger.debug("Token saved to {}", tokenFile);
         } catch (IOException e) {
             logger.error("Failed to save token: {}", e.getMessage());
         }
     }
 
     private void loadToken() {
-        if (!Files.exists(TOKEN_FILE)) return;
+        if (!Files.exists(tokenFile)) return;
         try {
             Properties props = new Properties();
-            try (InputStream in = Files.newInputStream(TOKEN_FILE)) {
+            try (InputStream in = Files.newInputStream(tokenFile)) {
                 props.load(in);
             }
             accessToken = props.getProperty("access_token");

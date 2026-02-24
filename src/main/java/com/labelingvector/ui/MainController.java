@@ -198,57 +198,112 @@ public class MainController {
             return;
         }
 
-        // Initialize auth service
-        if (dropboxAuth == null) {
-            dropboxAuth = new DropboxAuthService();
-            logger.info("[DROPBOX-UI] Created new DropboxAuthService");
+        // Prompt user for Dropbox account (supports multiple accounts on same machine)
+        String accountId = promptDropboxAccount();
+        if (accountId == null || accountId.isBlank()) {
+            logger.info("[DROPBOX-UI] Account selection cancelled");
+            return;
         }
 
-        // Check if we already have a valid token
+        dropboxAuth = new DropboxAuthService(accountId);
+        logger.info("[DROPBOX-UI] Created DropboxAuthService for account: {}", accountId);
+
+        // Check if we already have a valid token for this account
         if (dropboxAuth.isAuthenticated()) {
-            logger.info("[DROPBOX-UI] Already have valid token, skipping OAuth flow");
+            logger.info("[DROPBOX-UI] Already have valid token for '{}', skipping OAuth flow", accountId);
             onDropboxAuthenticated();
             return;
         }
 
-        // Start OAuth flow
-        logger.info("[DROPBOX-UI] Starting OAuth PKCE flow...");
-        String authUrl = dropboxAuth.getAuthorizationUrl();
-        logger.info("[DROPBOX-UI] Auth URL generated, opening browser...");
+        // Start OAuth flow with localhost callback server (seamless — no code paste needed)
+        logger.info("[DROPBOX-UI] Starting OAuth PKCE flow with localhost redirect for '{}'...", accountId);
+        statusLabel.setText("Waiting for Dropbox authorization in browser...");
 
-        // Open browser for user to authorize
-        try {
-            java.awt.Desktop.getDesktop().browse(java.net.URI.create(authUrl));
-        } catch (Exception e) {
-            logger.error("Failed to open browser: {}", e.getMessage());
-        }
+        Task<Void> authTask = new Task<>() {
+            @Override
+            protected Void call() throws Exception {
+                DropboxCallbackServer callbackServer = new DropboxCallbackServer();
+                try {
+                    callbackServer.start();
+                    String authUrl = dropboxAuth.getAuthorizationUrlWithRedirect();
+                    logger.info("[DROPBOX-UI] Auth URL generated, opening browser...");
 
-        // Ask user to paste the authorization code
-        TextInputDialog dialog = new TextInputDialog();
-        dialog.setTitle("Dropbox Authorization");
-        dialog.setHeaderText("Authorize Dropbox Access");
-        dialog.setContentText("After authorizing in your browser, paste the code here:");
-        dialog.getEditor().setPromptText("Authorization code...");
+                    java.awt.Desktop.getDesktop().browse(java.net.URI.create(authUrl));
 
-        dialog.showAndWait().ifPresent(code -> {
-            if (code.isBlank()) return;
-            Task<Void> authTask = new Task<>() {
-                @Override
-                protected Void call() throws Exception {
+                    updateMessage("Waiting for Dropbox authorization in browser...");
+
+                    // Wait for the redirect callback (blocks up to 2 minutes)
+                    String code = callbackServer.waitForCode();
+
                     updateMessage("Exchanging authorization code...");
                     dropboxAuth.exchangeCode(code);
-                    return null;
+                } catch (Exception e) {
+                    callbackServer.stop();
+                    throw e;
                 }
-            };
-            authTask.setOnSucceeded(e -> onDropboxAuthenticated());
-            authTask.setOnFailed(e -> {
-                logger.error("Dropbox auth failed", authTask.getException());
-                showAlert("Dropbox authentication failed: " + authTask.getException().getMessage());
-                Platform.runLater(() -> statusLabel.setText("Dropbox auth failed"));
-            });
-            authTask.messageProperty().addListener((obs, o, n) -> Platform.runLater(() -> statusLabel.setText(n)));
-            new Thread(authTask, "dropbox-auth").start();
+                return null;
+            }
+        };
+        authTask.setOnSucceeded(e -> onDropboxAuthenticated());
+        authTask.setOnFailed(e -> {
+            Throwable ex = authTask.getException();
+            logger.error("[DROPBOX-UI] Auth failed for '{}'", accountId, ex);
+            String msg = ex.getMessage();
+            if (msg != null && msg.contains("timed out")) {
+                showAlert("Authorization timed out. Please try again.");
+            } else {
+                showAlert("Dropbox authentication failed: " + msg);
+            }
+            Platform.runLater(() -> statusLabel.setText("Dropbox auth failed"));
         });
+        authTask.messageProperty().addListener((obs, o, n) -> Platform.runLater(() -> statusLabel.setText(n)));
+        new Thread(authTask, "dropbox-auth").start();
+    }
+
+    /**
+     * Prompt user to select an existing Dropbox account or add a new one.
+     * Returns the account identifier (email/name), or null if cancelled.
+     */
+    private String promptDropboxAccount() {
+        logger.info("[DROPBOX-UI] Prompting for Dropbox account...");
+        List<String> savedAccounts = DropboxAuthService.listSavedAccounts();
+        logger.info("[DROPBOX-UI] Found {} saved accounts: {}", savedAccounts.size(), savedAccounts);
+
+        if (savedAccounts.isEmpty()) {
+            // No saved accounts — ask for new account email
+            TextInputDialog dialog = new TextInputDialog();
+            dialog.setTitle("Dropbox Account");
+            dialog.setHeaderText("Enter your Dropbox account email");
+            dialog.setContentText("Email:");
+            dialog.getEditor().setPromptText("user@example.com");
+            return dialog.showAndWait().orElse(null);
+        }
+
+        // Show saved accounts + option to add new
+        ChoiceDialog<String> dialog = new ChoiceDialog<>(savedAccounts.get(0));
+        List<String> options = new ArrayList<>(savedAccounts);
+        options.add("+ Add new account...");
+        dialog.getItems().setAll(options);
+        dialog.setTitle("Dropbox Account");
+        dialog.setHeaderText("Select a Dropbox account");
+        dialog.setContentText("Account:");
+
+        Optional<String> choice = dialog.showAndWait();
+        if (choice.isEmpty()) return null;
+
+        String selected = choice.get();
+        if (selected.equals("+ Add new account...")) {
+            logger.info("[DROPBOX-UI] User chose to add new account");
+            TextInputDialog newDialog = new TextInputDialog();
+            newDialog.setTitle("New Dropbox Account");
+            newDialog.setHeaderText("Enter your Dropbox account email");
+            newDialog.setContentText("Email:");
+            newDialog.getEditor().setPromptText("user@example.com");
+            return newDialog.showAndWait().orElse(null);
+        }
+
+        logger.info("[DROPBOX-UI] User selected existing account: '{}'", selected);
+        return selected;
     }
 
     private void onDropboxAuthenticated() {
@@ -285,19 +340,16 @@ public class MainController {
     }
 
     private void promptDropboxFolder() {
-        logger.info("[DROPBOX-UI] Prompting user for Dropbox folder path...");
-        TextInputDialog dialog = new TextInputDialog("/Photos");
-        dialog.setTitle("Dropbox Folder");
-        dialog.setHeaderText("Enter the Dropbox folder path to process");
-        dialog.setContentText("Folder path:");
-        dialog.getEditor().setPromptText("/Photos/Vacation2024");
-
-        dialog.showAndWait().ifPresent(folderPath -> {
-            if (folderPath.isBlank()) return;
-            logger.info("[DROPBOX-UI] User selected folder: {}", folderPath);
-            folderPathField.setText("[Dropbox] " + folderPath);
-            initDropboxDatabase(folderPath);
-            runDropboxSyncWithPath(folderPath);
+        logger.info("[DROPBOX-UI] Opening Dropbox folder browser...");
+        Platform.runLater(() -> {
+            DropboxFolderBrowser browser = new DropboxFolderBrowser(dropboxApi);
+            browser.showAndWait(stage).ifPresent(folderPath -> {
+                if (folderPath.isBlank()) return;
+                logger.info("[DROPBOX-UI] User selected folder: {}", folderPath);
+                folderPathField.setText("[Dropbox] " + folderPath);
+                initDropboxDatabase(folderPath);
+                runDropboxSyncWithPath(folderPath);
+            });
         });
     }
 

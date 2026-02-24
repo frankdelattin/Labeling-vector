@@ -11,6 +11,7 @@ module com.labelingvector {
     requires java.desktop;
     requires java.net.http;
     requires java.sql;
+    requires jdk.httpserver;
     
     uses ai.djl.repository.zoo.ZooProvider;
     uses ai.djl.engine.EngineProvider;
