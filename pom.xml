@@ -81,6 +81,13 @@
             <version>2.10.1</version>
         </dependency>
 
+        <!-- ONNX Runtime for face detection/embedding models -->
+        <dependency>
+            <groupId>com.microsoft.onnxruntime</groupId>
+            <artifactId>onnxruntime</artifactId>
+            <version>1.17.0</version>
+        </dependency>
+
         <!-- SQLite for local Dropbox sync database -->
         <dependency>
             <groupId>org.xerial</groupId>
@@ -133,8 +140,8 @@
                     <options>
                         <option>--add-reads</option>
                         <option>com.labelingvector=ALL-UNNAMED</option>
-                        <option>-Xmx6g</option>
-                        <option>-Xms1g</option>
+                        <option>-Xmx8g</option>
+                        <option>-Xms2g</option>
                     </options>
                 </configuration>
             </plugin>

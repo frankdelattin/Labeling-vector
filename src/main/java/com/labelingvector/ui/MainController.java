@@ -3,6 +3,8 @@ package com.labelingvector.ui;
 import com.labelingvector.clip.ClipModel;
 import com.labelingvector.clip.TextEmbeddings;
 import com.labelingvector.dropbox.*;
+import com.labelingvector.face.FaceClusterer;
+import com.labelingvector.face.FacePipeline;
 import com.labelingvector.model.Cluster;
 import com.labelingvector.model.Photo;
 import com.labelingvector.service.*;
@@ -14,7 +16,10 @@ import javafx.collections.ObservableList;
 import javafx.concurrent.Task;
 import javafx.fxml.FXML;
 import javafx.scene.control.*;
+import javafx.scene.image.Image;
+import javafx.scene.image.ImageView;
 import javafx.scene.layout.FlowPane;
+import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.stage.DirectoryChooser;
 import javafx.stage.Stage;
@@ -22,9 +27,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.DriverManager;
 import java.time.Duration;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -68,6 +76,17 @@ public class MainController {
     @FXML private Button dropboxButton;
     @FXML private Label dropboxStatusLabel;
     
+    // Face tab FXML fields
+    @FXML private TabPane mainTabPane;
+    @FXML private ListView<FacePipeline.FaceClusterInfo> faceClusterListView;
+    @FXML private Button detectFacesButton;
+    @FXML private Button renameFaceButton;
+    @FXML private Button writeSidecarsButton;
+    @FXML private FlowPane faceFlowPane;
+    @FXML private ScrollPane faceScrollPane;
+    @FXML private Label faceGridTitle;
+    @FXML private Label faceGridCount;
+    
     private Stage stage;
     private ClipModel clipModel;
     private TextEmbeddings textEmbeddings;
@@ -80,10 +99,16 @@ public class MainController {
     private ObservableList<Cluster> clusters;
     private List<Photo> photos;
     private Path currentPhotoFolder;
-    private boolean modelInitialized = false;
-    private boolean sequenceRunning = false;
+    private volatile boolean modelInitialized = false;
+    private volatile boolean sequenceRunning = false;
+    private volatile boolean clipInitDone = false; // true when CLIP init finishes (success or failure)
     private boolean loadedFromCache = false;
     private List<PhotoTile> currentTiles = new ArrayList<>();
+    
+    // Face recognition
+    private FacePipeline facePipeline;
+    private Connection faceDbConnection;
+    private ObservableList<FacePipeline.FaceClusterInfo> faceClusters;
     
     // Dropbox integration
     private DropboxAuthService dropboxAuth;
@@ -112,6 +137,7 @@ public class MainController {
         
         setupClusterSpinners();
         setupThresholdSliders();
+        initializeFaceTab();
         
         progressBar.setVisible(false);
         runButton.setDisable(true);
@@ -599,6 +625,11 @@ public class MainController {
             }
             
             loadedFromCache = true;
+            clipInitDone = true; // No CLIP running — face detection can proceed immediately
+            
+            // Note: CLIP init deferred until user clicks Run Sequence, to avoid
+            // CPU contention with face detection. initializeModelIfNeeded() will be
+            // called from onRunSequence() if needed.
             
             // Collect all photos from cached clusters
             photos = cachedClusters.stream()
@@ -700,9 +731,11 @@ public class MainController {
     
     private void initializeModelIfNeeded() {
         if (modelInitialized) {
+            clipInitDone = true; // Already done
             return;
         }
         
+        clipInitDone = false; // CLIP loading will use CPU — face detection should wait
         statusLabel.setText("Initializing CLIP model...");
         progressBar.setVisible(true);
         progressBar.setProgress(-1);
@@ -729,12 +762,14 @@ public class MainController {
         
         task.setOnSucceeded(e -> {
             modelInitialized = true;
+            clipInitDone = true;
             progressBar.setVisible(false);
             runSequenceButton.setDisable(false);
             statusLabel.setText("Model ready. Select a cluster and click 'Tag' to process.");
         });
         
         task.setOnFailed(e -> {
+            clipInitDone = true;
             progressBar.setVisible(false);
             logger.error("Failed to initialize model", task.getException());
             showAlert("Failed to initialize CLIP model: " + task.getException().getMessage());
@@ -745,6 +780,12 @@ public class MainController {
     
     @FXML
     private void onRunSequence() {
+        // Lazy CLIP init when loaded from cache (deferred to avoid face detection contention)
+        if (!modelInitialized && loadedFromCache) {
+            initializeModelIfNeeded();
+            showAlert("CLIP model is initializing. Please wait and try again.");
+            return;
+        }
         if (!modelInitialized && !loadedFromCache) {
             showAlert("Model not yet initialized. Please wait.");
             return;
@@ -1171,5 +1212,423 @@ public class MainController {
         alert.setHeaderText(null);
         alert.setContentText(message);
         alert.showAndWait();
+    }
+    
+    // =====================================================================
+    //  FACE RECOGNITION TAB
+    // =====================================================================
+    
+    private void initializeFaceTab() {
+        faceClusters = FXCollections.observableArrayList();
+        if (faceClusterListView != null) {
+            faceClusterListView.setItems(faceClusters);
+            faceClusterListView.setCellFactory(lv -> new ListCell<>() {
+                @Override
+                protected void updateItem(FacePipeline.FaceClusterInfo item, boolean empty) {
+                    super.updateItem(item, empty);
+                    if (empty || item == null) {
+                        setText(null);
+                        setGraphic(null);
+                    } else {
+                        String name = (item.personName != null && !item.personName.isBlank())
+                                ? item.personName : "Person " + item.clusterId;
+                        setText(name + " (" + item.faceCount + " faces)");
+                        
+                        // Show first face crop as icon
+                        if (item.cropPaths != null && !item.cropPaths.isEmpty()) {
+                            try {
+                                Path cropPath = Path.of(item.cropPaths.get(0));
+                                if (Files.exists(cropPath)) {
+                                    Image img = new Image(new FileInputStream(cropPath.toFile()), 40, 40, true, true);
+                                    ImageView iv = new ImageView(img);
+                                    iv.setFitWidth(40);
+                                    iv.setFitHeight(40);
+                                    setGraphic(iv);
+                                }
+                            } catch (Exception e) {
+                                setGraphic(null);
+                            }
+                        }
+                    }
+                }
+            });
+            
+            faceClusterListView.getSelectionModel().selectedItemProperty().addListener(
+                (obs, oldVal, newVal) -> onFaceClusterSelected(newVal));
+        }
+        
+        if (renameFaceButton != null) renameFaceButton.setDisable(true);
+        if (writeSidecarsButton != null) writeSidecarsButton.setDisable(true);
+        logger.info("[FACE-UI] Face tab initialized");
+    }
+    
+    /**
+     * Initialize the face pipeline for the current photo folder (full init with ONNX models).
+     */
+    private FacePipeline initFacePipeline() throws Exception {
+        return initFacePipeline(true);
+    }
+
+    /**
+     * Initialize the face pipeline for the current photo folder.
+     * @param loadModels if true, loads ONNX detector/embedder models; if false, DB-only init (for cache loading).
+     */
+    private FacePipeline initFacePipeline(boolean loadModels) throws Exception {
+        if (currentPhotoFolder == null) {
+            throw new IllegalStateException("No photo folder selected");
+        }
+        
+        // Create face database in the app data folder
+        Path faceDataDir = Path.of(System.getProperty("user.home"), ".labeling-vector", "face-data");
+        Files.createDirectories(faceDataDir);
+        
+        String safeName = currentPhotoFolder.getFileName().toString().replaceAll("[^a-zA-Z0-9]", "_");
+        Path dbPath = faceDataDir.resolve(safeName + "_faces.db");
+        Path cropDir = faceDataDir.resolve(safeName + "_crops");
+        
+        // Close existing connection if any
+        if (faceDbConnection != null && !faceDbConnection.isClosed()) {
+            faceDbConnection.close();
+        }
+        
+        faceDbConnection = DriverManager.getConnection("jdbc:sqlite:" + dbPath.toAbsolutePath());
+        faceDbConnection.setAutoCommit(false);
+        
+        Path detectorModel = Path.of("models", "face", "det_10g.onnx");
+        Path embedderModel = Path.of("models", "face", "w600k_r50.onnx");
+        
+        FacePipeline pipeline = new FacePipeline(detectorModel, embedderModel, faceDbConnection, cropDir);
+        if (loadModels) {
+            if (!pipeline.initialize()) {
+                throw new RuntimeException("Face pipeline failed to initialize");
+            }
+            logger.info("[FACE-UI] Face pipeline initialized (full): db={}, crops={}", dbPath, cropDir);
+        } else {
+            if (!pipeline.initializeDbOnly()) {
+                throw new RuntimeException("Face pipeline DB-only init failed");
+            }
+            logger.info("[FACE-UI] Face pipeline initialized (DB-only): db={}", dbPath);
+        }
+        return pipeline;
+    }
+    
+    @FXML
+    private void onDetectFaces() {
+        if (currentPhotoFolder == null) {
+            showAlert("Please load a photo folder first (Events tab → Browse → Load Photos).");
+            return;
+        }
+        
+        logger.info("[FACE-UI] ========== onDetectFaces clicked ==========");
+        
+        // Check if face data already exists for this folder (lightweight DB-only probe)
+        try {
+            FacePipeline probe = initFacePipeline(false);
+            if (probe.hasClusters()) {
+                int imgCount = probe.countProcessedImages();
+                List<FacePipeline.FaceClusterInfo> cached = probe.loadClusters();
+                int totalFaces = cached.stream().mapToInt(c -> c.faceCount).sum();
+                
+                logger.info("[FACE-UI] Found cached face data: {} clusters, {} faces, {} images",
+                        cached.size(), totalFaces, imgCount);
+                
+                Alert choice = new Alert(Alert.AlertType.CONFIRMATION);
+                choice.setTitle("Face Data Found");
+                choice.setHeaderText(String.format("Previously processed face data found:\n%d people, %d faces in %d images.",
+                        cached.size(), totalFaces, imgCount));
+                choice.setContentText("Load from cache, recluster (new merge logic), or reprocess all photos?");
+                
+                ButtonType loadCache = new ButtonType("Load Cache");
+                ButtonType recluster = new ButtonType("Recluster");
+                ButtonType reprocess = new ButtonType("Reprocess");
+                ButtonType cancel = new ButtonType("Cancel", ButtonBar.ButtonData.CANCEL_CLOSE);
+                choice.getButtonTypes().setAll(loadCache, recluster, reprocess, cancel);
+                
+                var result = choice.showAndWait();
+                if (result.isEmpty() || result.get() == cancel) {
+                    probe.close();
+                    return;
+                }
+                
+                if (result.get() == loadCache) {
+                    // Reuse the probe pipeline — DB already open, no models needed
+                    facePipeline = probe;
+                    faceClusters.clear();
+                    faceClusters.addAll(cached);
+                    renameFaceButton.setDisable(false);
+                    writeSidecarsButton.setDisable(false);
+                    int faces = faceClusters.stream().mapToInt(c -> c.faceCount).sum();
+                    statusLabel.setText(String.format("Loaded %d people (%d faces) from cache",
+                            faceClusters.size(), faces));
+                    logger.info("[FACE-UI] Loaded {} clusters from cache", faceClusters.size());
+                    if (mainTabPane != null && mainTabPane.getTabs().size() > 1) {
+                        mainTabPane.getSelectionModel().select(1);
+                    }
+                    return;
+                }
+                
+                if (result.get() == recluster) {
+                    // Recluster from cached embeddings — no ONNX models needed
+                    facePipeline = probe;
+                    statusLabel.setText("Reclustering from cached embeddings...");
+                    progressBar.setVisible(true);
+                    progressBar.setProgress(-1);
+                    detectFacesButton.setDisable(true);
+                    
+                    Task<List<FacePipeline.FaceClusterInfo>> reclusterTask = new Task<>() {
+                        @Override
+                        protected List<FacePipeline.FaceClusterInfo> call() throws Exception {
+                            facePipeline.reclusterFromCache();
+                            return facePipeline.loadClusters();
+                        }
+                    };
+                    reclusterTask.setOnSucceeded(e -> {
+                        List<FacePipeline.FaceClusterInfo> newClusters = reclusterTask.getValue();
+                        faceClusters.clear();
+                        faceClusters.addAll(newClusters);
+                        renameFaceButton.setDisable(false);
+                        writeSidecarsButton.setDisable(false);
+                        progressBar.setVisible(false);
+                        detectFacesButton.setDisable(false);
+                        int faces = newClusters.stream().mapToInt(c -> c.faceCount).sum();
+                        statusLabel.setText(String.format("Reclustered: %d people (%d faces)",
+                                newClusters.size(), faces));
+                        logger.info("[FACE-UI] Recluster complete: {} clusters, {} faces",
+                                newClusters.size(), faces);
+                        if (mainTabPane != null && mainTabPane.getTabs().size() > 1) {
+                            mainTabPane.getSelectionModel().select(1);
+                        }
+                    });
+                    reclusterTask.setOnFailed(e -> {
+                        progressBar.setVisible(false);
+                        detectFacesButton.setDisable(false);
+                        logger.error("[FACE-UI] Recluster failed", reclusterTask.getException());
+                        showAlert("Recluster failed: " + reclusterTask.getException().getMessage());
+                    });
+                    new Thread(reclusterTask, "face-recluster").start();
+                    return;
+                }
+                // else: fall through to reprocess — clear old data first
+                try { probe.clearAllData(); } catch (Exception ignored) {}
+                probe.close();
+            } else {
+                probe.close();
+            }
+        } catch (Exception e) {
+            logger.debug("[FACE-UI] No cached face data or probe failed: {}", e.getMessage());
+        }
+        
+        statusLabel.setText("Initializing face detection...");
+        progressBar.setVisible(true);
+        progressBar.setProgress(-1);
+        detectFacesButton.setDisable(true);
+        
+        Task<List<FacePipeline.FaceClusterInfo>> task = new Task<>() {
+            @Override
+            protected List<FacePipeline.FaceClusterInfo> call() throws Exception {
+                // Initialize pipeline
+                updateMessage("Initializing face detection models...");
+                if (facePipeline != null) facePipeline.close();
+                facePipeline = initFacePipeline();
+                
+                facePipeline.setProgressCallback(progress -> {
+                    Platform.runLater(() -> {
+                        statusLabel.setText(String.format("Faces: %s (%d/%d, %d faces found)",
+                                progress.stage, progress.current, progress.total, progress.facesFound));
+                        if (progress.total > 0) {
+                            progressBar.setProgress((double) progress.current / progress.total);
+                        }
+                    });
+                });
+                
+                // Collect image paths from current folder, deduplicating by base filename
+                updateMessage("Scanning for images...");
+                List<Path> allImages = Files.walk(currentPhotoFolder)
+                    .filter(Files::isRegularFile)
+                    .filter(ExifUtils::isSupportedImage)
+                    .collect(Collectors.toList());
+                
+                // Deduplicate: group by lowercase base name, keep largest file per group
+                Map<String, Path> bestPerName = new LinkedHashMap<>();
+                for (Path p : allImages) {
+                    String key = p.getFileName().toString().toLowerCase();
+                    Path existing = bestPerName.get(key);
+                    if (existing == null || p.toFile().length() > existing.toFile().length()) {
+                        bestPerName.put(key, p);
+                    }
+                }
+                List<Path> imagePaths = new ArrayList<>(bestPerName.values());
+                
+                logger.info("[FACE-UI] Found {} images ({} after dedup) for face detection",
+                        allImages.size(), imagePaths.size());
+                
+                // Wait for CLIP model init + sequence to finish to avoid CPU contention
+                if (!clipInitDone || sequenceRunning) {
+                    updateMessage("Waiting for CLIP processing to finish...");
+                    logger.info("[FACE-UI] Waiting for CLIP to finish (clipInitDone={}, seqRunning={}) before face detection",
+                            clipInitDone, sequenceRunning);
+                    while (!clipInitDone || sequenceRunning) {
+                        Thread.sleep(2000);
+                    }
+                    logger.info("[FACE-UI] CLIP complete, starting face detection");
+                }
+                
+                // Process images (detect + embed)
+                updateMessage("Detecting faces in " + imagePaths.size() + " images...");
+                int totalFaces = facePipeline.processImages(imagePaths);
+                logger.info("[FACE-UI] Detected {} total faces", totalFaces);
+                
+                // Cluster
+                updateMessage("Clustering " + totalFaces + " faces by identity...");
+                facePipeline.clusterAllFaces();
+                
+                // Load cluster info for UI
+                return facePipeline.loadClusters();
+            }
+        };
+        
+        task.messageProperty().addListener((obs, o, n) -> Platform.runLater(() -> statusLabel.setText(n)));
+        
+        task.setOnSucceeded(e -> Platform.runLater(() -> {
+            List<FacePipeline.FaceClusterInfo> result = task.getValue();
+            faceClusters.clear();
+            faceClusters.addAll(result);
+            
+            progressBar.setVisible(false);
+            detectFacesButton.setDisable(false);
+            renameFaceButton.setDisable(false);
+            writeSidecarsButton.setDisable(false);
+            
+            int totalFaces = result.stream().mapToInt(c -> c.faceCount).sum();
+            statusLabel.setText(String.format("Face detection complete: %d people found (%d faces)",
+                    result.size(), totalFaces));
+            logger.info("[FACE-UI] Face detection complete: {} clusters", result.size());
+            
+            // Switch to Faces tab
+            if (mainTabPane != null && mainTabPane.getTabs().size() > 1) {
+                mainTabPane.getSelectionModel().select(1);
+            }
+        }));
+        
+        task.setOnFailed(e -> Platform.runLater(() -> {
+            progressBar.setVisible(false);
+            detectFacesButton.setDisable(false);
+            Throwable ex = task.getException();
+            logger.error("[FACE-UI] Face detection failed", ex);
+            statusLabel.setText("Face detection failed: " + ex.getMessage());
+            showAlert("Face detection failed:\n" + ex.getMessage());
+        }));
+        
+        new Thread(task, "face-detect").start();
+    }
+    
+    /**
+     * Called when a face cluster (person) is selected in the list.
+     * Populates the face grid with face crop thumbnails and source photo thumbnails.
+     */
+    private void onFaceClusterSelected(FacePipeline.FaceClusterInfo cluster) {
+        if (faceFlowPane == null) return;
+        faceFlowPane.getChildren().clear();
+        
+        if (cluster == null) {
+            if (faceGridTitle != null) faceGridTitle.setText("Select a person to view faces");
+            if (faceGridCount != null) faceGridCount.setText("");
+            return;
+        }
+        
+        String name = (cluster.personName != null && !cluster.personName.isBlank())
+                ? cluster.personName : "Person " + cluster.clusterId;
+        if (faceGridTitle != null) faceGridTitle.setText(name);
+        if (faceGridCount != null) faceGridCount.setText(cluster.faceCount + " faces, " +
+                cluster.imagePaths.size() + " photos");
+        
+        logger.info("[FACE-UI] Selected person '{}': {} faces in {} photos",
+                name, cluster.faceCount, cluster.imagePaths.size());
+        
+        // Show face crops
+        if (cluster.cropPaths != null) {
+            for (String cropPathStr : cluster.cropPaths) {
+                if (cropPathStr == null || cropPathStr.isBlank()) continue;
+                Path cropPath = Path.of(cropPathStr);
+                if (!Files.exists(cropPath)) continue;
+                
+                try {
+                    Image img = new Image(new FileInputStream(cropPath.toFile()), 100, 100, true, true);
+                    ImageView iv = new ImageView(img);
+                    iv.setFitWidth(100);
+                    iv.setFitHeight(100);
+                    iv.setPreserveRatio(true);
+                    
+                    StackPane tile = new StackPane(iv);
+                    tile.setStyle("-fx-border-color: #ccc; -fx-border-width: 1; -fx-padding: 2; -fx-background-color: white;");
+                    tile.setPrefSize(106, 106);
+                    faceFlowPane.getChildren().add(tile);
+                } catch (Exception e) {
+                    logger.debug("[FACE-UI] Failed to load crop: {}", cropPathStr);
+                }
+            }
+        }
+        
+        statusLabel.setText(String.format("Showing %s: %d faces in %d photos",
+                name, cluster.faceCount, cluster.imagePaths.size()));
+    }
+    
+    @FXML
+    private void onRenamePerson() {
+        FacePipeline.FaceClusterInfo selected = faceClusterListView.getSelectionModel().getSelectedItem();
+        if (selected == null) {
+            showAlert("Select a person cluster first.");
+            return;
+        }
+        
+        String currentName = (selected.personName != null) ? selected.personName : "";
+        TextInputDialog dialog = new TextInputDialog(currentName);
+        dialog.setTitle("Rename Person");
+        dialog.setHeaderText("Enter name for Person " + selected.clusterId);
+        dialog.setContentText("Name:");
+        
+        dialog.showAndWait().ifPresent(newName -> {
+            if (newName.isBlank()) return;
+            try {
+                if (facePipeline != null) {
+                    facePipeline.renamePerson(selected.clusterId, newName.trim());
+                    selected.personName = newName.trim();
+                    faceClusterListView.refresh();
+                    onFaceClusterSelected(selected); // Refresh title
+                    logger.info("[FACE-UI] Renamed cluster {} to '{}'", selected.clusterId, newName.trim());
+                }
+            } catch (Exception e) {
+                logger.error("[FACE-UI] Failed to rename person", e);
+                showAlert("Failed to rename: " + e.getMessage());
+            }
+        });
+    }
+    
+    @FXML
+    private void onWriteFaceSidecars() {
+        if (facePipeline == null) {
+            showAlert("Run face detection first.");
+            return;
+        }
+        
+        Task<Integer> task = new Task<>() {
+            @Override
+            protected Integer call() throws Exception {
+                return facePipeline.writeSidecarMetadata();
+            }
+        };
+        
+        task.setOnSucceeded(e -> Platform.runLater(() -> {
+            int count = task.getValue();
+            statusLabel.setText("Wrote " + count + " .persons.json sidecar files");
+            logger.info("[FACE-UI] Wrote {} sidecar files", count);
+        }));
+        
+        task.setOnFailed(e -> Platform.runLater(() -> {
+            logger.error("[FACE-UI] Failed to write sidecars", task.getException());
+            showAlert("Failed to write sidecars: " + task.getException().getMessage());
+        }));
+        
+        new Thread(task, "face-sidecars").start();
     }
 }

@@ -25,8 +25,11 @@ Labeling-vector is a **JavaFX desktop application** that:
 Labeling-vector/
 ├── pom.xml                          # Maven build config (Java 17, JavaFX 21, DJL 0.27.0)
 ├── models/
-│   └── clip/
-│       └── clip-vision.pt           # Bundled TorchScript CLIP ViT-B/32 vision encoder (~335MB, gitignored)
+│   ├── clip/
+│   │   └── clip-vision.pt           # Bundled TorchScript CLIP ViT-B/32 vision encoder (~335MB, gitignored)
+│   └── face/
+│       ├── det_10g.onnx             # SCRFD face detector (~16MB, gitignored)
+│       └── w600k_r50.onnx           # ArcFace R50 face embedder (~167MB, gitignored)
 ├── src/
 │   ├── main/
 │   │   ├── java/
@@ -37,6 +40,13 @@ Labeling-vector/
 │   │   │       │   ├── ClipModel.java         # Loads TorchScript model, generates image embeddings
 │   │   │       │   ├── TextEmbeddings.java    # Loads pre-computed text embeddings from binary
 │   │   │       │   └── SimilarityScorer.java  # Cosine similarity, top-K scoring, hit merging
+│   │   │       ├── face/            # Face recognition pipeline
+│   │   │       │   ├── FaceDetector.java      # SCRFD face detector (ONNX Runtime)
+│   │   │       │   ├── FaceEmbedder.java      # ArcFace R50 embedder (ONNX Runtime)
+│   │   │       │   ├── DetectedFace.java      # Face data class (bbox, landmarks, crops)
+│   │   │       │   ├── FaceClusterer.java     # Agglomerative clustering + two-pass merge
+│   │   │       │   ├── FacePipeline.java      # Pipeline orchestrator, DB, sidecar export
+│   │   │       │   └── ClusterAnalyzer.java   # Diagnostic tool (dev-only)
 │   │   │       ├── model/           # Data model POJOs
 │   │   │       │   ├── Photo.java             # Photo with path, timestamp, GPS, metadata
 │   │   │       │   ├── Cluster.java           # Group of photos with time range
@@ -84,6 +94,8 @@ Labeling-vector/
 | **DJL (Deep Java Library)** | 0.27.0 | PyTorch model loading and inference in Java |
 | **PyTorch Engine (DJL)** | 0.27.0 | DJL backend for TorchScript models |
 | **PyTorch Native** | 2.1.1 | Native PyTorch libs (CPU; CUDA 12.1 optional) |
+| **ONNX Runtime** | 1.16.3 | SCRFD face detection + ArcFace face embedding |
+| **SQLite JDBC** | 3.44.1 | Face data persistence (per-folder databases) |
 | **metadata-extractor** | 2.19.0 | EXIF/GPS metadata reading |
 | **Gson** | 2.10.1 | JSON parsing |
 | **SLF4J + Logback** | 2.0.9 / 1.4.11 | Logging |
@@ -452,3 +464,88 @@ mvn clean package
 5. **Crop-based object detection**: 13 crops per image improve object detection recall at the cost of ~13× more CLIP inference per photo.
 6. **Cosine similarity on normalized vectors**: Both image and text embeddings are L2-normalized, so cosine similarity = dot product (fast).
 7. **Non-fatal text embeddings**: If embeddings files are missing, the app still loads and clusters photos — tagging is simply unavailable.
+8. **ONNX Runtime for face models**: SCRFD and ArcFace run via ONNX Runtime (not DJL/PyTorch) with 2 intra-op threads each, avoiding CPU contention with the 14-thread CLIP model.
+9. **Two-pass post-clustering merge**: Agglomerative clustering produces conservative clusters; two merge passes (sample-based + centroid-based) catch same-person splits without false merges.
+10. **Tiny-face junk filter**: Clusters where average face bbox width < 50px are hidden — distant/blurry faces produce noisy embeddings that cluster randomly.
+
+---
+
+## 13. Face Recognition Pipeline
+
+> Full details in `HANDOVER_FACE_RECOGNITION.md`. Summary below.
+
+### 13.1 Project Structure (Face additions)
+
+```
+models/face/
+├── det_10g.onnx                   # SCRFD face detector (~16MB)
+└── w600k_r50.onnx                 # ArcFace R50 embedder (~167MB)
+
+src/main/java/com/labelingvector/face/
+├── FaceDetector.java              # SCRFD ONNX inference, NMS, face alignment
+├── FaceEmbedder.java              # ArcFace R50 ONNX inference, L2 normalization
+├── DetectedFace.java              # Data class: bbox, confidence, landmarks, crops
+├── FaceClusterer.java             # Agglomerative clustering + two-pass merge
+├── FacePipeline.java              # Pipeline orchestrator, DB persistence, sidecar export
+└── ClusterAnalyzer.java           # Diagnostic tool (not part of main app)
+
+~/.labeling-vector/face-data/
+├── {FolderName}_faces.db          # SQLite: face_images + face_clusters tables
+└── {FolderName}_crops/            # JPEG face crop files
+```
+
+### 13.2 Face Data Flow
+
+```
+User clicks "Detect Faces"
+  │
+  ├─ [Cache check] DB-only probe → hasClusters()?
+  │   ├── Load Cache: SQL query → display clusters (instant)
+  │   ├── Recluster: clear clusters → reload embeddings → cluster → display
+  │   └── Reprocess: clearAllData() → full pipeline below
+  │
+  ├─ Wait for CLIP init + sequence completion (avoid CPU contention)
+  │
+  ├─ Phase 1: FACE DETECTION (per image)
+  │   loadImage(1280 max) → SCRFD 640x640 → decode boxes/landmarks → NMS → align 112x112
+  │
+  ├─ Phase 2: EMBEDDING + CROP + STORE (per face)
+  │   ArcFace embed(112x112) → 512-dim L2-norm → save crop JPEG → INSERT into DB
+  │
+  ├─ Phase 3: CLUSTERING
+  │   Load all embeddings → cosine distance matrix → adaptive threshold
+  │   → agglomerative (avg linkage) → Pass 1 merge (sample agreement)
+  │   → Pass 2 merge (centroid + best-face) → sort → save to DB
+  │
+  └─ Display: loadClusters(minFaces=10, minAvgWidth=50px) → UI list + face grid
+```
+
+### 13.3 Key Constants
+
+| Component | Constant | Value | Purpose |
+|-----------|----------|-------|---------|
+| FaceDetector | `INPUT_SIZE` | 640 | SCRFD fixed input |
+| FaceDetector | `DEFAULT_THRESHOLD` | 0.5 | Min detection confidence |
+| FaceClusterer | Agglom. threshold | [0.20, 0.35] | Adaptive, clamped |
+| FaceClusterer | `CENTROID_MERGE_MIN_SIM` | 0.75 | Pass 2 centroid threshold |
+| FaceClusterer | `FACE_MERGE_MIN_SIM` | 0.65 | Pass 2 best-face threshold |
+| FacePipeline | `MIN_CLUSTER_FACES` | 10 | Min faces to show cluster |
+| FacePipeline | `MIN_AVG_FACE_PX` | 50 | Min avg bbox width (junk filter) |
+
+### 13.4 Threading & Concurrency
+
+- CLIP (PyTorch/DJL): 14 intra-op threads
+- SCRFD (ONNX): 2 threads
+- ArcFace (ONNX): 2 threads
+- `volatile` flags: `clipInitDone`, `sequenceRunning`, `modelInitialized`
+- Face detection waits for CLIP completion before starting
+
+### 13.5 Performance
+
+| Operation | Time |
+|-----------|------|
+| Face detection (per image) | ~450-600ms |
+| Face embedding (per face) | ~90ms |
+| Clustering (800 faces) | ~2-5s |
+| Recluster from cache | ~2-5s |
+| Load from cache | instant |

@@ -8,6 +8,7 @@ module com.labelingvector {
     requires ai.djl.pytorch_engine;
     requires ai.djl.tokenizers;
     requires metadata.extractor;
+    requires com.microsoft.onnxruntime;
     requires java.desktop;
     requires java.net.http;
     requires java.sql;
@@ -22,6 +23,7 @@ module com.labelingvector {
     opens com.labelingvector.service to com.google.gson;
     opens com.labelingvector.clip to com.google.gson;
     opens com.labelingvector.dropbox to com.google.gson;
+    opens com.labelingvector.face to com.google.gson;
     
     exports com.labelingvector;
     exports com.labelingvector.ui;
@@ -30,4 +32,5 @@ module com.labelingvector {
     exports com.labelingvector.clip;
     exports com.labelingvector.util;
     exports com.labelingvector.dropbox;
+    exports com.labelingvector.face;
 }

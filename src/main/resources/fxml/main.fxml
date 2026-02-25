@@ -49,91 +49,143 @@
         </VBox>
     </top>
     
-    <!-- Center: SplitPane with resizable left cluster list and right content -->
+    <!-- Center: TabPane with Events and Faces tabs -->
     <center>
-        <SplitPane dividerPositions="0.3" styleClass="main-split-pane">
+        <TabPane fx:id="mainTabPane" tabClosingPolicy="UNAVAILABLE">
             
-            <!-- Left: Cluster List (resizable via divider) -->
-            <VBox spacing="10" minWidth="200" styleClass="side-panel">
-                <padding><Insets top="10" right="10" bottom="10" left="10"/></padding>
-                
-                <Label text="Photo Clusters" styleClass="section-label"/>
-                <ListView fx:id="clusterListView" VBox.vgrow="ALWAYS"/>
-            </VBox>
-            
-            <!-- Right: Settings + Photo Grid -->
-            <VBox styleClass="center-panel">
-                <!-- Settings bar (compact) -->
-                <TitledPane fx:id="settingsPane" text="Settings &amp; Controls" animated="false">
-                    <VBox spacing="10">
+            <!-- Tab 1: Event Clusters (existing functionality) -->
+            <Tab text="Events">
+                <SplitPane dividerPositions="0.3" styleClass="main-split-pane">
+                    
+                    <!-- Left: Cluster List (resizable via divider) -->
+                    <VBox spacing="10" minWidth="200" styleClass="side-panel">
                         <padding><Insets top="10" right="10" bottom="10" left="10"/></padding>
                         
-                        <GridPane hgap="12" vgap="8">
-                            <Label text="Tags:" GridPane.rowIndex="0" GridPane.columnIndex="0"/>
-                            <Slider fx:id="tagsThresholdSlider" min="0.1" max="0.5" value="0.25" 
-                                    GridPane.rowIndex="0" GridPane.columnIndex="1" GridPane.hgrow="ALWAYS"/>
-                            <Label fx:id="tagsThresholdLabel" text="0.25" prefWidth="35"
-                                   GridPane.rowIndex="0" GridPane.columnIndex="2"/>
-                            
-                            <Label text="Scenes:" GridPane.rowIndex="0" GridPane.columnIndex="3"/>
-                            <Slider fx:id="scenesThresholdSlider" min="0.1" max="0.5" value="0.24"
-                                    GridPane.rowIndex="0" GridPane.columnIndex="4" GridPane.hgrow="ALWAYS"/>
-                            <Label fx:id="scenesThresholdLabel" text="0.24" prefWidth="35"
-                                   GridPane.rowIndex="0" GridPane.columnIndex="5"/>
-                            
-                            <Label text="Objects:" GridPane.rowIndex="1" GridPane.columnIndex="0"/>
-                            <Slider fx:id="objectsThresholdSlider" min="0.1" max="0.5" value="0.27"
-                                    GridPane.rowIndex="1" GridPane.columnIndex="1" GridPane.hgrow="ALWAYS"/>
-                            <Label fx:id="objectsThresholdLabel" text="0.27" prefWidth="35"
-                                   GridPane.rowIndex="1" GridPane.columnIndex="2"/>
-                            
-                            <Label text="Activities:" GridPane.rowIndex="1" GridPane.columnIndex="3"/>
-                            <Slider fx:id="activitiesThresholdSlider" min="0.1" max="0.5" value="0.26"
-                                    GridPane.rowIndex="1" GridPane.columnIndex="4" GridPane.hgrow="ALWAYS"/>
-                            <Label fx:id="activitiesThresholdLabel" text="0.26" prefWidth="35"
-                                   GridPane.rowIndex="1" GridPane.columnIndex="5"/>
-                            
-                            <Label text="Properties:" GridPane.rowIndex="2" GridPane.columnIndex="0"/>
-                            <Slider fx:id="propertiesThresholdSlider" min="0.1" max="0.5" value="0.24"
-                                    GridPane.rowIndex="2" GridPane.columnIndex="1" GridPane.hgrow="ALWAYS"/>
-                            <Label fx:id="propertiesThresholdLabel" text="0.24" prefWidth="35"
-                                   GridPane.rowIndex="2" GridPane.columnIndex="2"/>
-                        </GridPane>
+                        <Label text="Photo Clusters" styleClass="section-label"/>
+                        <ListView fx:id="clusterListView" VBox.vgrow="ALWAYS"/>
+                    </VBox>
+                    
+                    <!-- Right: Settings + Photo Grid -->
+                    <VBox styleClass="center-panel">
+                        <!-- Settings bar (compact) -->
+                        <TitledPane fx:id="settingsPane" text="Settings &amp; Controls" animated="false">
+                            <VBox spacing="10">
+                                <padding><Insets top="10" right="10" bottom="10" left="10"/></padding>
+                                
+                                <GridPane hgap="12" vgap="8">
+                                    <Label text="Tags:" GridPane.rowIndex="0" GridPane.columnIndex="0"/>
+                                    <Slider fx:id="tagsThresholdSlider" min="0.1" max="0.5" value="0.25" 
+                                            GridPane.rowIndex="0" GridPane.columnIndex="1" GridPane.hgrow="ALWAYS"/>
+                                    <Label fx:id="tagsThresholdLabel" text="0.25" prefWidth="35"
+                                           GridPane.rowIndex="0" GridPane.columnIndex="2"/>
+                                    
+                                    <Label text="Scenes:" GridPane.rowIndex="0" GridPane.columnIndex="3"/>
+                                    <Slider fx:id="scenesThresholdSlider" min="0.1" max="0.5" value="0.24"
+                                            GridPane.rowIndex="0" GridPane.columnIndex="4" GridPane.hgrow="ALWAYS"/>
+                                    <Label fx:id="scenesThresholdLabel" text="0.24" prefWidth="35"
+                                           GridPane.rowIndex="0" GridPane.columnIndex="5"/>
+                                    
+                                    <Label text="Objects:" GridPane.rowIndex="1" GridPane.columnIndex="0"/>
+                                    <Slider fx:id="objectsThresholdSlider" min="0.1" max="0.5" value="0.27"
+                                            GridPane.rowIndex="1" GridPane.columnIndex="1" GridPane.hgrow="ALWAYS"/>
+                                    <Label fx:id="objectsThresholdLabel" text="0.27" prefWidth="35"
+                                           GridPane.rowIndex="1" GridPane.columnIndex="2"/>
+                                    
+                                    <Label text="Activities:" GridPane.rowIndex="1" GridPane.columnIndex="3"/>
+                                    <Slider fx:id="activitiesThresholdSlider" min="0.1" max="0.5" value="0.26"
+                                            GridPane.rowIndex="1" GridPane.columnIndex="4" GridPane.hgrow="ALWAYS"/>
+                                    <Label fx:id="activitiesThresholdLabel" text="0.26" prefWidth="35"
+                                           GridPane.rowIndex="1" GridPane.columnIndex="5"/>
+                                    
+                                    <Label text="Properties:" GridPane.rowIndex="2" GridPane.columnIndex="0"/>
+                                    <Slider fx:id="propertiesThresholdSlider" min="0.1" max="0.5" value="0.24"
+                                            GridPane.rowIndex="2" GridPane.columnIndex="1" GridPane.hgrow="ALWAYS"/>
+                                    <Label fx:id="propertiesThresholdLabel" text="0.24" prefWidth="35"
+                                           GridPane.rowIndex="2" GridPane.columnIndex="2"/>
+                                </GridPane>
+                                
+                                <HBox spacing="15" alignment="CENTER_LEFT">
+                                    <CheckBox fx:id="useCropsCheckbox" text="Use crops" selected="true"/>
+                                    <CheckBox fx:id="writeXmpCheckbox" text="Write XMP" selected="true"/>
+                                    <CheckBox fx:id="writeJsonCheckbox" text="Write JSON" selected="false"/>
+                                    <Region HBox.hgrow="ALWAYS"/>
+                                    <Button fx:id="runButton" text="Tag Selected Cluster" onAction="#onRun" 
+                                            styleClass="primary-button" prefWidth="180" prefHeight="35"/>
+                                    <Button fx:id="runSequenceButton" text="Run Sequence" onAction="#onRunSequence" 
+                                            styleClass="primary-button" prefWidth="140" prefHeight="35"/>
+                                </HBox>
+                            </VBox>
+                        </TitledPane>
                         
-                        <HBox spacing="15" alignment="CENTER_LEFT">
-                            <CheckBox fx:id="useCropsCheckbox" text="Use crops" selected="true"/>
-                            <CheckBox fx:id="writeXmpCheckbox" text="Write XMP" selected="true"/>
-                            <CheckBox fx:id="writeJsonCheckbox" text="Write JSON" selected="false"/>
+                        <!-- Photo Grid -->
+                        <VBox VBox.vgrow="ALWAYS">
+                            <HBox fx:id="photoGridHeader" spacing="10" alignment="CENTER_LEFT" styleClass="photo-grid-header">
+                                <padding><Insets top="8" right="12" bottom="8" left="12"/></padding>
+                                <Label fx:id="photoGridTitle" text="Select a cluster to view photos" 
+                                       styleClass="section-label"/>
+                                <Region HBox.hgrow="ALWAYS"/>
+                                <Label fx:id="photoGridCount" text="" styleClass="hint-label"/>
+                            </HBox>
+                            
+                            <ScrollPane fx:id="photoScrollPane" fitToWidth="true" VBox.vgrow="ALWAYS"
+                                        styleClass="photo-scroll-pane">
+                                <FlowPane fx:id="photoFlowPane" hgap="8" vgap="8" alignment="TOP_LEFT"
+                                          styleClass="photo-flow-pane">
+                                    <padding><Insets top="10" right="10" bottom="10" left="10"/></padding>
+                                </FlowPane>
+                            </ScrollPane>
+                        </VBox>
+                    </VBox>
+                    
+                </SplitPane>
+            </Tab>
+            
+            <!-- Tab 2: Face Recognition Clusters -->
+            <Tab text="Faces">
+                <SplitPane dividerPositions="0.25" styleClass="main-split-pane">
+                    
+                    <!-- Left: Person List -->
+                    <VBox spacing="10" minWidth="180" styleClass="side-panel">
+                        <padding><Insets top="10" right="10" bottom="10" left="10"/></padding>
+                        
+                        <HBox spacing="8" alignment="CENTER_LEFT">
+                            <Label text="People" styleClass="section-label"/>
                             <Region HBox.hgrow="ALWAYS"/>
-                            <Button fx:id="runButton" text="Tag Selected Cluster" onAction="#onRun" 
-                                    styleClass="primary-button" prefWidth="180" prefHeight="35"/>
-                            <Button fx:id="runSequenceButton" text="Run Sequence" onAction="#onRunSequence" 
-                                    styleClass="primary-button" prefWidth="140" prefHeight="35"/>
+                            <Button fx:id="detectFacesButton" text="Detect Faces" onAction="#onDetectFaces"
+                                    styleClass="primary-button" prefHeight="28"/>
+                        </HBox>
+                        
+                        <ListView fx:id="faceClusterListView" VBox.vgrow="ALWAYS"/>
+                        
+                        <HBox spacing="8" alignment="CENTER_LEFT">
+                            <Button fx:id="renameFaceButton" text="Rename" onAction="#onRenamePerson" prefHeight="28"/>
+                            <Button fx:id="writeSidecarsButton" text="Write Metadata" onAction="#onWriteFaceSidecars" prefHeight="28"/>
                         </HBox>
                     </VBox>
-                </TitledPane>
-                
-                <!-- Photo Grid -->
-                <VBox VBox.vgrow="ALWAYS">
-                    <HBox fx:id="photoGridHeader" spacing="10" alignment="CENTER_LEFT" styleClass="photo-grid-header">
-                        <padding><Insets top="8" right="12" bottom="8" left="12"/></padding>
-                        <Label fx:id="photoGridTitle" text="Select a cluster to view photos" 
-                               styleClass="section-label"/>
-                        <Region HBox.hgrow="ALWAYS"/>
-                        <Label fx:id="photoGridCount" text="" styleClass="hint-label"/>
-                    </HBox>
                     
-                    <ScrollPane fx:id="photoScrollPane" fitToWidth="true" VBox.vgrow="ALWAYS"
-                                styleClass="photo-scroll-pane">
-                        <FlowPane fx:id="photoFlowPane" hgap="8" vgap="8" alignment="TOP_LEFT"
-                                  styleClass="photo-flow-pane">
-                            <padding><Insets top="10" right="10" bottom="10" left="10"/></padding>
-                        </FlowPane>
-                    </ScrollPane>
-                </VBox>
-            </VBox>
+                    <!-- Right: Face thumbnails for selected person -->
+                    <VBox styleClass="center-panel">
+                        <HBox fx:id="faceGridHeader" spacing="10" alignment="CENTER_LEFT" styleClass="photo-grid-header">
+                            <padding><Insets top="8" right="12" bottom="8" left="12"/></padding>
+                            <Label fx:id="faceGridTitle" text="Select a person to view faces" 
+                                   styleClass="section-label"/>
+                            <Region HBox.hgrow="ALWAYS"/>
+                            <Label fx:id="faceGridCount" text="" styleClass="hint-label"/>
+                        </HBox>
+                        
+                        <ScrollPane fx:id="faceScrollPane" fitToWidth="true" VBox.vgrow="ALWAYS"
+                                    styleClass="photo-scroll-pane">
+                            <FlowPane fx:id="faceFlowPane" hgap="8" vgap="8" alignment="TOP_LEFT"
+                                      styleClass="photo-flow-pane">
+                                <padding><Insets top="10" right="10" bottom="10" left="10"/></padding>
+                            </FlowPane>
+                        </ScrollPane>
+                    </VBox>
+                    
+                </SplitPane>
+            </Tab>
             
-        </SplitPane>
+        </TabPane>
     </center>
     
     <!-- Bottom: Status Bar -->
