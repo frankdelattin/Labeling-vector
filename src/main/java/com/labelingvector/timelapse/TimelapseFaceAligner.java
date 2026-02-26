@@ -34,6 +34,9 @@ public class TimelapseFaceAligner {
     /** Output frame size in pixels (square). */
     private final int outputSize;
 
+    /** Burst group IDs for each successfully aligned frame (populated by alignFrames). */
+    private int[] alignedBurstGroupIds = new int[0];
+
     /**
      * Maximum dimension used during face detection (subsampling threshold).
      * Bbox/landmark coordinates in the DB are relative to images subsampled to fit within this limit.
@@ -68,6 +71,7 @@ public class TimelapseFaceAligner {
                                    ProgressCallback progressCallback) throws IOException {
         java.nio.file.Files.createDirectories(outputDir);
         List<Path> alignedPaths = new ArrayList<>();
+        List<Integer> burstIds = new ArrayList<>();
 
         int total = frames.size();
         int succeeded = 0;
@@ -109,6 +113,7 @@ public class TimelapseFaceAligner {
                 Path framePath = outputDir.resolve(frameName);
                 ImageIO.write(aligned, "png", framePath.toFile());
                 alignedPaths.add(framePath);
+                burstIds.add(frame.burstGroupId);
 
             } catch (Exception e) {
                 logger.warn("[TIMELAPSE-ALIGN] Failed to align frame {} ({}): {}",
@@ -120,10 +125,21 @@ public class TimelapseFaceAligner {
             }
         }
 
+        // Store burst group IDs for successfully aligned frames
+        alignedBurstGroupIds = burstIds.stream().mapToInt(Integer::intValue).toArray();
+
         logger.info("[TIMELAPSE-ALIGN] Aligned {} frames ({} landmark-based, {} bbox-fallback, {} failed)",
                 alignedPaths.size(), succeeded, fallback, total - succeeded - fallback);
 
         return alignedPaths;
+    }
+
+    /**
+     * Get the burst group IDs corresponding to the aligned frames returned by the last
+     * call to {@link #alignFrames}. The array length matches the number of aligned paths.
+     */
+    public int[] getAlignedBurstGroupIds() {
+        return alignedBurstGroupIds;
     }
 
     /**

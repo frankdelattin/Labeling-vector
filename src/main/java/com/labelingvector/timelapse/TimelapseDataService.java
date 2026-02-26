@@ -35,6 +35,9 @@ public class TimelapseDataService {
     /** Maximum number of frames to keep per 1-hour time window. */
     private static final int MAX_PER_HOUR = 3;
 
+    /** Maximum gap (seconds) between consecutive photos to be considered a burst. */
+    private static final long BURST_THRESHOLD_SECONDS = 5;
+
     private final Connection dbConnection;
 
     public TimelapseDataService(Connection dbConnection) {
@@ -119,21 +122,60 @@ public class TimelapseDataService {
             return a.timestamp.compareTo(b.timestamp);
         });
 
-        // Time-window deduplication: max MAX_PER_HOUR images per 1-hour window.
-        // When many photos are taken in a short burst (e.g. event), only the first
-        // few are kept so they don't dominate the timelapse.
+        // ── Burst detection: group consecutive photos taken within BURST_THRESHOLD_SECONDS ──
+        // Burst groups get a shared burstGroupId so the renderer can animate them.
+        int nextBurstId = 1;
+        for (int i = 0; i < deduped.size(); i++) {
+            TimelapseFrame curr = deduped.get(i);
+            if (i == 0 || curr.timestamp == null || deduped.get(i - 1).timestamp == null) {
+                continue;
+            }
+            long gapSeconds = java.time.Duration.between(deduped.get(i - 1).timestamp, curr.timestamp).getSeconds();
+            if (gapSeconds >= 0 && gapSeconds <= BURST_THRESHOLD_SECONDS) {
+                TimelapseFrame prev = deduped.get(i - 1);
+                if (prev.burstGroupId == 0) {
+                    prev.burstGroupId = nextBurstId;
+                }
+                curr.burstGroupId = prev.burstGroupId;
+            } else if (deduped.get(i - 1).burstGroupId != 0 && curr.burstGroupId == 0) {
+                // Previous frame ended a burst, advance the ID for the next potential burst
+                nextBurstId++;
+            }
+        }
+        // Advance past the last burst if it exists
+        if (!deduped.isEmpty() && deduped.get(deduped.size() - 1).burstGroupId != 0) {
+            nextBurstId++;
+        }
+
+        // Count burst groups
+        Set<Integer> burstIds = new HashSet<>();
+        for (TimelapseFrame f : deduped) {
+            if (f.burstGroupId != 0) burstIds.add(f.burstGroupId);
+        }
+        long burstFrameCount = deduped.stream().filter(f -> f.burstGroupId != 0).count();
+        if (!burstIds.isEmpty()) {
+            logger.info("[TIMELAPSE-DATA] Detected {} burst groups ({} photos within {}s threshold)",
+                    burstIds.size(), burstFrameCount, BURST_THRESHOLD_SECONDS);
+        }
+
+        // ── Time-window deduplication: max MAX_PER_HOUR images per 1-hour window. ──
+        // Burst groups are always kept intact (all members pass through).
+        // Non-burst photos are capped at MAX_PER_HOUR per 1-hour window.
         List<TimelapseFrame> timeFiltered = new ArrayList<>();
         LocalDateTime windowStart = null;
         int windowCount = 0;
 
         for (TimelapseFrame f : deduped) {
+            if (f.burstGroupId != 0) {
+                // Always keep burst frames — they will be animated
+                timeFiltered.add(f);
+                continue;
+            }
             if (f.timestamp == null) {
-                // Always keep frames without timestamps (rare edge case)
                 timeFiltered.add(f);
                 continue;
             }
             if (windowStart == null || f.timestamp.isAfter(windowStart.plusHours(1))) {
-                // Start a new 1-hour window
                 windowStart = f.timestamp;
                 windowCount = 1;
                 timeFiltered.add(f);
@@ -141,12 +183,12 @@ public class TimelapseDataService {
                 windowCount++;
                 timeFiltered.add(f);
             }
-            // else: skip — already have MAX_PER_HOUR in this window
+            // else: skip — already have MAX_PER_HOUR non-burst photos in this window
         }
 
         int timeSkipped = deduped.size() - timeFiltered.size();
         if (timeSkipped > 0) {
-            logger.info("[TIMELAPSE-DATA] Time-window filter: kept {} of {} (skipped {} burst photos, max {} per hour)",
+            logger.info("[TIMELAPSE-DATA] Time-window filter: kept {} of {} (skipped {} non-burst photos, max {} per hour)",
                     timeFiltered.size(), deduped.size(), timeSkipped, MAX_PER_HOUR);
         }
 
@@ -208,6 +250,8 @@ public class TimelapseDataService {
         public String cropPath;
         public float[][] landmarks;  // 5 x [x, y], may be null for old DB entries
         public LocalDateTime timestamp;
+        /** Non-zero if this frame belongs to a burst group (photos taken within 5s). */
+        public int burstGroupId = 0;
 
         public int getFaceWidth() { return bboxX2 - bboxX1; }
         public int getFaceHeight() { return bboxY2 - bboxY1; }
