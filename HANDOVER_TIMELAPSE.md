@@ -425,48 +425,133 @@ timelapse_{PersonName}.mp4
 - `[TIMELAPSE-ALIGN]` — Face alignment
 - `[TIMELAPSE-COLOR]` — Color normalization
 - `[TIMELAPSE-RENDER]` — Frame rendering
+- `[BURST-ANIM]` — Burst optical flow interpolation
 - `[TIMELAPSE-ENC]` — Video encoding
 
 ---
 
-## 9. Known Limitations & Future Work
+## 9. Burst Micro-Animation (NEW)
 
-### Current limitations
-1. **No burst animation**: Near-duplicate photos taken seconds apart are deduplicated (or capped by time-window filter) rather than used for micro-animations
-2. **Single face per frame**: If the person appears multiple times in one photo (e.g., mirror), only the largest detection is used
-3. **No manual ordering**: Frame order is purely chronological — no way to reorder or exclude specific frames in the UI
-4. **No audio**: Output is silent video only
+### Overview
+Photos taken within 5 seconds of each other (burst sequences) are automatically detected and animated using **optical flow frame interpolation**. Instead of a static hold + cross-dissolve, burst groups produce smooth micro-animations showing natural motion — blinks, smile changes, slight head turns.
 
-### Planned: Burst Micro-Animation (Next Feature)
-For photo bursts taken within 5 seconds of each other:
-- **Detection**: Group consecutive frames where timestamp gap < 5 seconds
-- **Animation**: Use optical flow warping to interpolate intermediate frames between burst photos
-- **Integration**: Instead of hold + cross-dissolve for burst frames, insert the interpolated micro-animation
-- **Result**: Subtle, realistic motion within bursts (blinks, smile changes, slight head turns)
+### How it works
 
-**Technical approach**: Dense optical flow (Lucas-Kanade or Horn-Schunck) computed on the aligned face frames. Since faces are already registered (eyes at fixed positions), the flow vectors will be small and well-behaved. Warp both frames toward each midpoint and blend.
+#### 1. Burst Detection (`TimelapseDataService`)
+After chronological sorting, consecutive frames with timestamps ≤5 seconds apart are assigned the same `burstGroupId`. This runs **before** the time-window filter, and burst frames are always preserved (exempt from the max-3-per-hour cap).
+
+```
+BURST_THRESHOLD_SECONDS = 5
+
+For consecutive frames A, B:
+  if gap(A.timestamp, B.timestamp) ≤ 5s → same burst group
+  else → different groups
+```
+
+#### 2. Optical Flow Computation (`TimelapseBurstAnimator`)
+For each pair of consecutive burst photos, a **pyramid Lucas-Kanade** dense optical flow is computed:
+
+- **3-level Gaussian pyramid** (full → half → quarter resolution)
+- **Lucas-Kanade solver** at each level: 7×7 window, 5 iterations
+- Flow is initialized at the coarsest level, then upsampled and refined at each finer level
+- The flow field `F[y][x] = (dx, dy)` describes per-pixel motion from frame A to frame B
+
+**Why this works well**: The aligned face frames have eyes at fixed positions, so the flow vectors are small (typically <10 pixels) — ideal for Lucas-Kanade's local assumption.
+
+**Math for Lucas-Kanade at each pixel**:
+```
+Minimize: Σ_window (Ix·u + Iy·v + It)²
+Solution: [u,v] = (AᵀA)⁻¹ Aᵀb
+where A = [Ix, Iy] per pixel, b = -It
+Ix, Iy = spatial gradients, It = temporal gradient
+```
+
+#### 3. Frame Interpolation
+For each burst pair (A, B), 5 intermediate frames are generated at times t = 1/6, 2/6, ..., 5/6:
+
+```
+For each pixel (x, y) at time t:
+  1. Warp A forward:  sample A at (x + t·Fx, y + t·Fy)
+  2. Warp B backward: sample B at (x - (1-t)·Fx, y - (1-t)·Fy)
+  3. Blend: result = (1-t)·warpedA + t·warpedB
+```
+
+Bilinear interpolation is used for sub-pixel sampling in both grayscale (flow) and color (warping).
+
+#### 4. Integration into Renderer
+The `TimelapseRenderer` receives burst group IDs alongside aligned frame paths. When it encounters a burst group:
+- Collects all frames in the group
+- Calls `TimelapseBurstAnimator.interpolateBurst()` to produce the animated sequence
+- Adds a normal cross-dissolve transition **out** of the burst to the next non-burst frame
+
+For non-burst frames, the normal hold + cross-dissolve pattern is used.
+
+#### Frame output for a 3-photo burst:
+```
+[photo1] [interp_1→2 × 5] [photo2] [interp_2→3 × 5] [photo3]
+= 3 originals + 10 interpolated = 13 frames total
+```
+
+### Key Constants
+| Constant | Value | Location | Purpose |
+|---|---|---|---|
+| `BURST_THRESHOLD_SECONDS` | 5 | TimelapseDataService | Max gap to be considered same burst |
+| `INTERP_FRAMES` | 5 | TimelapseBurstAnimator | Intermediate frames per pair |
+| `PYRAMID_LEVELS` | 3 | TimelapseBurstAnimator | Multi-scale flow levels |
+| `LK_WINDOW_RADIUS` | 7 | TimelapseBurstAnimator | Lucas-Kanade window (15×15) |
+| `LK_ITERATIONS` | 5 | TimelapseBurstAnimator | Refinement iterations per level |
+
+### Data flow through burst pipeline
+```
+TimelapseDataService:
+  burstGroupId assigned to TimelapseFrame
+      ↓
+TimelapseFaceAligner:
+  burstGroupId preserved in alignedBurstGroupIds[]
+      ↓
+TimelapseGenerator:
+  retrieves burstGroupIds via aligner.getAlignedBurstGroupIds()
+      ↓
+TimelapseRenderer:
+  passes burst groups to TimelapseBurstAnimator.interpolateBurst()
+      ↓
+TimelapseBurstAnimator:
+  optical flow → warp → blend → interpolated PNG frames
+```
 
 ---
 
-## 10. File Summary
+## 10. Known Limitations & Future Work
+
+### Current limitations
+1. **Single face per frame**: If the person appears multiple times in one photo (e.g., mirror), only the largest detection is used
+2. **No manual ordering**: Frame order is purely chronological — no way to reorder or exclude specific frames in the UI
+3. **No audio**: Output is silent video only
+4. **Optical flow artifacts**: At occlusion boundaries (hair edges, ears appearing), the Lucas-Kanade flow may produce slight smearing. This is rare for small burst motions but can happen with larger head turns
+5. **Symmetric flow assumption**: Backward flow is estimated as -forward flow, which is approximate. A bidirectional flow computation would be more accurate but doubles computation time
+
+---
+
+## 11. File Summary
 
 | File | Lines | Stage | Purpose |
 |---|---|---|---|
-| `TimelapseGenerator.java` | 216 | — | Pipeline orchestrator |
-| `TimelapseDataService.java` | 228 | 1 | Data loading, filtering, dedup, time-window |
-| `TimelapseFaceAligner.java` | 390 | 2 | EXIF fix, similarity transform alignment |
+| `TimelapseGenerator.java` | ~230 | — | Pipeline orchestrator |
+| `TimelapseDataService.java` | ~270 | 1 | Data loading, filtering, burst detection, dedup, time-window |
+| `TimelapseFaceAligner.java` | ~400 | 2 | EXIF fix, similarity transform alignment, burst ID tracking |
 | `TimelapseColorNormalizer.java` | 420 | 3 | White balance, histogram EQ, Reinhard transfer |
-| `TimelapseRenderer.java` | 173 | 4 | Hold frames + cross-dissolve transitions |
+| `TimelapseRenderer.java` | ~250 | 4 | Hold + cross-dissolve + burst animation dispatch |
+| `TimelapseBurstAnimator.java` | ~380 | 4b | Optical flow computation + frame interpolation |
 | `TimelapseEncoder.java` | 226 | 5 | FFmpeg H.264 encoding |
 | `MainController.java` | ~200* | UI | Settings dialog, threading, save dialog |
 
 *Only the `onGenerateTimelapse()` method and related code (~200 lines at end of file).
 
-**Total timelapse-specific code**: ~1,653 lines (6 classes) + ~200 lines UI integration.
+**Total timelapse-specific code**: ~2,376 lines (7 classes) + ~200 lines UI integration.
 
 ---
 
-## 11. Build & Run
+## 12. Build & Run
 
 ```powershell
 # Build and launch (Maven on Windows)
