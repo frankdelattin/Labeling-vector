@@ -3,12 +3,12 @@ package com.labelingvector.timelapse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
-import java.sql.SQLException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.*;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
@@ -40,8 +40,12 @@ public class TimelapseDataService {
 
     private final Connection dbConnection;
 
+    /** Cache: maps thumbnail hash filenames to original high-res image paths. */
+    private Map<String, Path> thumbnailToOriginalMap;
+
     public TimelapseDataService(Connection dbConnection) {
         this.dbConnection = dbConnection;
+        ensureSchemaColumns();
     }
 
     /**
@@ -53,10 +57,16 @@ public class TimelapseDataService {
     public List<TimelapseFrame> loadFramesForPerson(int clusterId) throws SQLException {
         List<TimelapseFrame> allFaces = new ArrayList<>();
 
+        // Determine which columns exist in the DB (old DBs may lack landmarks/photo_timestamp)
+        boolean hasLandmarks = columnExists("face_images", "landmarks");
+        boolean hasTimestamp = columnExists("face_images", "photo_timestamp");
+
+        String cols = "face_id, image_path, bbox_x1, bbox_y1, bbox_x2, bbox_y2, confidence, crop_path";
+        if (hasLandmarks) cols += ", landmarks";
+        if (hasTimestamp) cols += ", photo_timestamp";
+
         try (PreparedStatement ps = dbConnection.prepareStatement(
-                "SELECT face_id, image_path, bbox_x1, bbox_y1, bbox_x2, bbox_y2, " +
-                "confidence, crop_path, landmarks, photo_timestamp " +
-                "FROM face_images WHERE cluster_id = ? AND embedding IS NOT NULL")) {
+                "SELECT " + cols + " FROM face_images WHERE cluster_id = ? AND embedding IS NOT NULL")) {
             ps.setInt(1, clusterId);
             ResultSet rs = ps.executeQuery();
 
@@ -72,25 +82,42 @@ public class TimelapseDataService {
                 frame.cropPath = rs.getString("crop_path");
 
                 // Parse landmarks from BLOB (10 floats: x0,y0,x1,y1,...,x4,y4)
-                byte[] landmarkBlob = rs.getBytes("landmarks");
-                if (landmarkBlob != null && landmarkBlob.length == 40) {
-                    float[] flat = blobToFloatArray(landmarkBlob);
-                    frame.landmarks = new float[5][2];
-                    for (int i = 0; i < 5; i++) {
-                        frame.landmarks[i][0] = flat[i * 2];
-                        frame.landmarks[i][1] = flat[i * 2 + 1];
+                if (hasLandmarks) {
+                    byte[] landmarkBlob = rs.getBytes("landmarks");
+                    if (landmarkBlob != null && landmarkBlob.length == 40) {
+                        float[] flat = blobToFloatArray(landmarkBlob);
+                        frame.landmarks = new float[5][2];
+                        for (int i = 0; i < 5; i++) {
+                            frame.landmarks[i][0] = flat[i * 2];
+                            frame.landmarks[i][1] = flat[i * 2 + 1];
+                        }
                     }
                 }
 
-                // Parse timestamp
-                String tsStr = rs.getString("photo_timestamp");
-                frame.timestamp = parseTimestamp(tsStr);
+                // Parse timestamp from DB if available
+                if (hasTimestamp) {
+                    String tsStr = rs.getString("photo_timestamp");
+                    frame.timestamp = parseTimestamp(tsStr);
+                }
 
                 allFaces.add(frame);
             }
         }
 
-        logger.info("[TIMELAPSE-DATA] Loaded {} raw faces for cluster {}", allFaces.size(), clusterId);
+        logger.info("[TIMELAPSE-DATA] Loaded {} raw faces for cluster {} (DB has landmarks={}, timestamp={})",
+                allFaces.size(), clusterId, hasLandmarks, hasTimestamp);
+
+        // ── Resolve original high-res images from thumbnail paths ──
+        int resolved = resolveOriginalImages(allFaces);
+        if (resolved > 0) {
+            logger.info("[TIMELAPSE-DATA] Resolved {} thumbnail paths to original high-res images", resolved);
+        }
+
+        // ── Backfill timestamps from EXIF if missing ──
+        int backfilled = backfillTimestamps(allFaces);
+        if (backfilled > 0) {
+            logger.info("[TIMELAPSE-DATA] Backfilled {} timestamps from EXIF/file metadata", backfilled);
+        }
 
         // Filter: skip faces that are too small or low confidence
         List<TimelapseFrame> filtered = allFaces.stream()
@@ -219,6 +246,275 @@ public class TimelapseDataService {
         return "Person " + clusterId;
     }
 
+    // ── Schema migration ──
+
+    /**
+     * Ensure the DB has photo_timestamp and landmarks columns.
+     * Safe to call on old databases that lack these columns.
+     */
+    private void ensureSchemaColumns() {
+        try (Statement stmt = dbConnection.createStatement()) {
+            try { stmt.execute("ALTER TABLE face_images ADD COLUMN landmarks BLOB"); }
+            catch (SQLException ignored) { /* already exists */ }
+            try { stmt.execute("ALTER TABLE face_images ADD COLUMN photo_timestamp TEXT"); }
+            catch (SQLException ignored) { /* already exists */ }
+            dbConnection.commit();
+        } catch (SQLException e) {
+            logger.debug("[TIMELAPSE-DATA] Schema migration note: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * Check if a column exists in a table.
+     */
+    private boolean columnExists(String table, String column) {
+        try (Statement stmt = dbConnection.createStatement();
+             ResultSet rs = stmt.executeQuery("PRAGMA table_info(" + table + ")")) {
+            while (rs.next()) {
+                if (column.equalsIgnoreCase(rs.getString("name"))) return true;
+            }
+        } catch (SQLException e) {
+            logger.debug("[TIMELAPSE-DATA] Could not check column {}.{}: {}", table, column, e.getMessage());
+        }
+        return false;
+    }
+
+    // ── Original image resolution ──
+
+    /**
+     * Detect when image_path points to .agenda-diary/thumbnails/ (low-res hashed thumbnails)
+     * and resolve back to the original high-res photos in the parent folder.
+     *
+     * The thumbnails directory sits at: {photoFolder}/.agenda-diary/thumbnails/{hash}.jpg
+     * The originals are at: {photoFolder}/*.heic, *.jpg, etc.
+     *
+     * We build a map from thumbnail hash → original path by scanning the originals folder.
+     * The hash is the MD5 of the original file's content-based identifier.
+     * Since we can't reverse the hash, we match by filename pattern from the originals:
+     * original files like "20240405_201343.heic" correspond to timestamps we can match.
+     *
+     * Strategy: scan the parent photo folder for all image files, read their EXIF timestamps,
+     * and match to the face DB entries by closest timestamp.
+     */
+    private int resolveOriginalImages(List<TimelapseFrame> frames) {
+        if (frames.isEmpty()) return 0;
+
+        // Check if any paths are thumbnail paths
+        String samplePath = frames.get(0).imagePath;
+        if (samplePath == null || !samplePath.contains(".agenda-diary")) {
+            return 0; // Paths are already original images
+        }
+
+        // Derive the photo folder: go up from .agenda-diary/thumbnails/
+        Path thumbDir = Path.of(samplePath).getParent();
+        if (thumbDir == null) return 0;
+        Path agendaDir = thumbDir.getParent(); // .agenda-diary
+        if (agendaDir == null) return 0;
+        Path photoFolder = agendaDir.getParent(); // the actual photo folder
+        if (photoFolder == null || !Files.isDirectory(photoFolder)) return 0;
+
+        logger.info("[TIMELAPSE-DATA] Detected thumbnail paths, scanning for originals in: {}", photoFolder);
+
+        // Scan the photo folder for original image files
+        List<Path> originals = new ArrayList<>();
+        try (var stream = Files.list(photoFolder)) {
+            stream.filter(Files::isRegularFile)
+                  .filter(p -> {
+                      String name = p.getFileName().toString().toLowerCase();
+                      return name.endsWith(".heic") || name.endsWith(".heif") ||
+                             name.endsWith(".jpg") || name.endsWith(".jpeg") ||
+                             name.endsWith(".png") || name.endsWith(".tiff") ||
+                             name.endsWith(".bmp") || name.endsWith(".webp");
+                  })
+                  .forEach(originals::add);
+        } catch (IOException e) {
+            logger.warn("[TIMELAPSE-DATA] Could not scan photo folder {}: {}", photoFolder, e.getMessage());
+            return 0;
+        }
+
+        if (originals.isEmpty()) {
+            logger.warn("[TIMELAPSE-DATA] No original images found in {}", photoFolder);
+            return 0;
+        }
+
+        logger.info("[TIMELAPSE-DATA] Found {} original images in photo folder", originals.size());
+
+        // Build a map of original filenames sorted by name (they typically have timestamps in name)
+        // Read EXIF timestamps from originals and match to face entries by timestamp proximity
+        // First try: match via file modification time as a fast proxy
+        Map<String, Path> originalsByName = new LinkedHashMap<>();
+        List<OriginalWithTimestamp> originalsWithTs = new ArrayList<>();
+        for (Path orig : originals) {
+            originalsByName.put(orig.getFileName().toString().toLowerCase(), orig);
+            try {
+                // Try to get timestamp from filename pattern like 20240405_201343
+                LocalDateTime ts = parseTimestampFromFilename(orig.getFileName().toString());
+                if (ts == null) {
+                    // Fall back to file modification time
+                    ts = LocalDateTime.ofInstant(
+                            Files.getLastModifiedTime(orig).toInstant(),
+                            java.time.ZoneId.systemDefault());
+                }
+                originalsWithTs.add(new OriginalWithTimestamp(orig, ts));
+            } catch (IOException e) {
+                logger.debug("[TIMELAPSE-DATA] Could not read mod time for {}", orig.getFileName());
+            }
+        }
+
+        // Sort originals by timestamp
+        originalsWithTs.sort(Comparator.comparing(o -> o.timestamp));
+
+        // For each frame, try to find the best matching original.
+        // Since we can't reverse the MD5 hash, we match by reading the thumbnail's
+        // XMP sidecar for its CreateDate and finding the closest original.
+        int resolved = 0;
+        for (TimelapseFrame frame : frames) {
+            Path thumbPath = Path.of(frame.imagePath);
+            String hashName = thumbPath.getFileName().toString(); // e.g. "abc123.jpg"
+            String baseName = hashName.replaceFirst("\\.[^.]+$", ""); // e.g. "abc123"
+
+            // Try reading the XMP sidecar for this thumbnail
+            Path xmpPath = thumbPath.getParent().resolve(baseName + ".xmp");
+            LocalDateTime xmpTimestamp = readXmpCreateDate(xmpPath);
+
+            if (xmpTimestamp != null && !originalsWithTs.isEmpty()) {
+                // Find the original with the closest timestamp
+                Path bestMatch = findClosestOriginal(originalsWithTs, xmpTimestamp);
+                if (bestMatch != null) {
+                    frame.originalImagePath = bestMatch.toString();
+                    if (frame.timestamp == null) {
+                        frame.timestamp = xmpTimestamp;
+                    }
+                    resolved++;
+                    continue;
+                }
+            }
+
+            // Fallback: if we have file modification time on the thumbnail, match by that
+            try {
+                LocalDateTime thumbModTime = LocalDateTime.ofInstant(
+                        Files.getLastModifiedTime(thumbPath).toInstant(),
+                        java.time.ZoneId.systemDefault());
+                Path bestMatch = findClosestOriginal(originalsWithTs, thumbModTime);
+                if (bestMatch != null) {
+                    frame.originalImagePath = bestMatch.toString();
+                    resolved++;
+                }
+            } catch (IOException ignored) {}
+        }
+
+        return resolved;
+    }
+
+    /**
+     * Read the xmp:CreateDate from an XMP sidecar file.
+     */
+    private LocalDateTime readXmpCreateDate(Path xmpPath) {
+        if (!Files.exists(xmpPath)) return null;
+        try {
+            String content = Files.readString(xmpPath);
+            // Look for <xmp:CreateDate>2026-02-01T17:55:30.649</xmp:CreateDate>
+            int idx = content.indexOf("<xmp:CreateDate>");
+            if (idx < 0) return null;
+            int start = idx + "<xmp:CreateDate>".length();
+            int end = content.indexOf("</xmp:CreateDate>", start);
+            if (end < 0) return null;
+            String dateStr = content.substring(start, end).trim();
+            // Remove fractional seconds for parsing if present
+            if (dateStr.contains(".")) {
+                dateStr = dateStr.substring(0, dateStr.indexOf('.'));
+            }
+            return LocalDateTime.parse(dateStr);
+        } catch (Exception e) {
+            logger.debug("[TIMELAPSE-DATA] Could not read XMP date from {}: {}", xmpPath.getFileName(), e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * Find the original image with the closest timestamp to the target.
+     */
+    private Path findClosestOriginal(List<OriginalWithTimestamp> originals, LocalDateTime target) {
+        Path best = null;
+        long bestGap = Long.MAX_VALUE;
+        for (OriginalWithTimestamp o : originals) {
+            long gap = Math.abs(java.time.Duration.between(target, o.timestamp).getSeconds());
+            if (gap < bestGap) {
+                bestGap = gap;
+                best = o.path;
+            }
+        }
+        // Only match if within 60 seconds — anything further is likely wrong
+        if (bestGap <= 60) {
+            return best;
+        }
+        return null;
+    }
+
+    /**
+     * Parse a timestamp from a filename like "20240405_201343.heic".
+     */
+    private LocalDateTime parseTimestampFromFilename(String filename) {
+        // Pattern: YYYYMMDD_HHMMSS
+        try {
+            String base = filename.replaceFirst("\\.[^.]+$", "");
+            if (base.length() >= 15 && base.charAt(8) == '_') {
+                return LocalDateTime.parse(base.substring(0, 15),
+                        DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"));
+            }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    // ── Timestamp backfill ──
+
+    /**
+     * For frames with null timestamp, attempt to read EXIF from the image file.
+     * Uses originalImagePath if available (resolved from thumbnail), otherwise imagePath.
+     */
+    private int backfillTimestamps(List<TimelapseFrame> frames) {
+        int backfilled = 0;
+        for (TimelapseFrame frame : frames) {
+            if (frame.timestamp != null) continue;
+
+            String pathToRead = frame.originalImagePath != null ? frame.originalImagePath : frame.imagePath;
+            Path imgPath = Path.of(pathToRead);
+            if (!Files.exists(imgPath)) continue;
+
+            try {
+                // Try EXIF timestamp via the same utility the face pipeline uses
+                com.labelingvector.model.Photo tempPhoto = new com.labelingvector.model.Photo(imgPath);
+                com.labelingvector.util.ExifUtils.readExif(tempPhoto);
+                if (tempPhoto.getTimestamp() != null) {
+                    frame.timestamp = tempPhoto.getTimestamp();
+                    backfilled++;
+                    continue;
+                }
+            } catch (Exception e) {
+                logger.debug("[TIMELAPSE-DATA] EXIF read failed for {}: {}", imgPath.getFileName(), e.getMessage());
+            }
+
+            // Fallback: try filename-based timestamp (e.g. 20240405_201343.heic)
+            LocalDateTime fnTs = parseTimestampFromFilename(imgPath.getFileName().toString());
+            if (fnTs != null) {
+                frame.timestamp = fnTs;
+                backfilled++;
+                continue;
+            }
+
+            // Last resort: file modification time
+            try {
+                frame.timestamp = LocalDateTime.ofInstant(
+                        Files.getLastModifiedTime(imgPath).toInstant(),
+                        java.time.ZoneId.systemDefault());
+                backfilled++;
+            } catch (IOException ignored) {}
+        }
+        return backfilled;
+    }
+
+    // ── Timestamp parsing ──
+
     private LocalDateTime parseTimestamp(String tsStr) {
         if (tsStr == null || tsStr.isBlank()) return null;
         try {
@@ -239,12 +535,24 @@ public class TimelapseDataService {
         return arr;
     }
 
+    /** Helper for timestamp-sorted original image lookup. */
+    private static class OriginalWithTimestamp {
+        final Path path;
+        final LocalDateTime timestamp;
+        OriginalWithTimestamp(Path path, LocalDateTime timestamp) {
+            this.path = path;
+            this.timestamp = timestamp;
+        }
+    }
+
     /**
      * Data class representing a single frame candidate for the timelapse.
      */
     public static class TimelapseFrame {
         public int faceId;
         public String imagePath;
+        /** Resolved original high-res image path (set when imagePath is a thumbnail). */
+        public String originalImagePath;
         public int bboxX1, bboxY1, bboxX2, bboxY2;
         public float confidence;
         public String cropPath;
@@ -255,6 +563,11 @@ public class TimelapseDataService {
 
         public int getFaceWidth() { return bboxX2 - bboxX1; }
         public int getFaceHeight() { return bboxY2 - bboxY1; }
+
+        /** Returns the best available image path: original high-res if resolved, else DB path. */
+        public String getBestImagePath() {
+            return originalImagePath != null ? originalImagePath : imagePath;
+        }
 
         /** Center X of the face bbox in original image coordinates. */
         public float getFaceCenterX() { return (bboxX1 + bboxX2) / 2.0f; }
