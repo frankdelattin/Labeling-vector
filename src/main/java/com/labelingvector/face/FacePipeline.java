@@ -126,9 +126,15 @@ public class FacePipeline implements AutoCloseable {
                     crop_path TEXT,
                     embedding BLOB,
                     cluster_id INTEGER,
+                    landmarks BLOB,
+                    photo_timestamp TEXT,
                     created_at TEXT NOT NULL DEFAULT (datetime('now'))
                 )
             """);
+
+            // Migration: add columns to existing databases
+            try { stmt.execute("ALTER TABLE face_images ADD COLUMN landmarks BLOB"); } catch (SQLException ignored) {}
+            try { stmt.execute("ALTER TABLE face_images ADD COLUMN photo_timestamp TEXT"); } catch (SQLException ignored) {}
 
             stmt.execute("""
                 CREATE TABLE IF NOT EXISTS face_clusters (
@@ -597,8 +603,8 @@ public class FacePipeline implements AutoCloseable {
 
     private void saveFaceToDb(Path imagePath, DetectedFace face, float[] embedding, String cropPath) throws SQLException {
         try (PreparedStatement ps = dbConnection.prepareStatement(
-                "INSERT INTO face_images (image_path, bbox_x1, bbox_y1, bbox_x2, bbox_y2, confidence, crop_path, embedding) " +
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)")) {
+                "INSERT INTO face_images (image_path, bbox_x1, bbox_y1, bbox_x2, bbox_y2, confidence, crop_path, embedding, landmarks, photo_timestamp) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
             ps.setString(1, imagePath.toString());
             ps.setInt(2, face.getX1());
             ps.setInt(3, face.getY1());
@@ -607,7 +613,45 @@ public class FacePipeline implements AutoCloseable {
             ps.setFloat(6, face.getConfidence());
             ps.setString(7, cropPath);
             ps.setBytes(8, floatArrayToBlob(embedding));
+            // Persist landmarks as flat float array: [x0,y0,x1,y1,...,x4,y4] = 10 floats
+            if (face.getLandmarks() != null) {
+                float[] flat = new float[10];
+                for (int i = 0; i < 5; i++) {
+                    flat[i * 2] = face.getLandmarks()[i][0];
+                    flat[i * 2 + 1] = face.getLandmarks()[i][1];
+                }
+                ps.setBytes(9, floatArrayToBlob(flat));
+            } else {
+                ps.setNull(9, Types.BLOB);
+            }
+            // Read EXIF timestamp for chronological ordering
+            String timestamp = readPhotoTimestamp(imagePath);
+            if (timestamp != null) {
+                ps.setString(10, timestamp);
+            } else {
+                ps.setNull(10, Types.VARCHAR);
+            }
             ps.executeUpdate();
+        }
+    }
+
+    /**
+     * Read photo timestamp from EXIF or file modification time.
+     * Returns ISO-8601 string or null.
+     */
+    private String readPhotoTimestamp(Path imagePath) {
+        try {
+            com.labelingvector.model.Photo tempPhoto = new com.labelingvector.model.Photo(imagePath);
+            com.labelingvector.util.ExifUtils.readExif(tempPhoto);
+            if (tempPhoto.getTimestamp() != null) {
+                return tempPhoto.getTimestamp().toString();
+            }
+            // Fallback to file timestamp
+            java.time.LocalDateTime fileTs = com.labelingvector.util.ExifUtils.getFileTimestamp(imagePath);
+            return fileTs != null ? fileTs.toString() : null;
+        } catch (Exception e) {
+            logger.debug("[FACE-PIPE] Could not read timestamp for {}: {}", imagePath.getFileName(), e.getMessage());
+            return null;
         }
     }
 

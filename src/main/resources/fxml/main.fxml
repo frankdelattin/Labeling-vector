@@ -160,6 +160,9 @@
                         <HBox spacing="8" alignment="CENTER_LEFT">
                             <Button fx:id="renameFaceButton" text="Rename" onAction="#onRenamePerson" prefHeight="28"/>
                             <Button fx:id="writeSidecarsButton" text="Write Metadata" onAction="#onWriteFaceSidecars" prefHeight="28"/>
+                            <Region HBox.hgrow="ALWAYS"/>
+                            <Button fx:id="generateTimelapseButton" text="Generate Timelapse" onAction="#onGenerateTimelapse"
+                                    styleClass="primary-button" prefHeight="28"/>
                         </HBox>
                     </VBox>
                     

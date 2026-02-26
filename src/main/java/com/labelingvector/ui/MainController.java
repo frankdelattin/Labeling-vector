@@ -19,6 +19,7 @@ import javafx.scene.control.*;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
 import javafx.scene.layout.FlowPane;
+import javafx.scene.layout.GridPane;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.stage.DirectoryChooser;
@@ -33,6 +34,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.Statement;
 import java.time.Duration;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -86,6 +88,7 @@ public class MainController {
     @FXML private ScrollPane faceScrollPane;
     @FXML private Label faceGridTitle;
     @FXML private Label faceGridCount;
+    @FXML private Button generateTimelapseButton;
     
     private Stage stage;
     private ClipModel clipModel;
@@ -1259,6 +1262,7 @@ public class MainController {
         
         if (renameFaceButton != null) renameFaceButton.setDisable(true);
         if (writeSidecarsButton != null) writeSidecarsButton.setDisable(true);
+        if (generateTimelapseButton != null) generateTimelapseButton.setDisable(true);
         logger.info("[FACE-UI] Face tab initialized");
     }
     
@@ -1292,6 +1296,9 @@ public class MainController {
         }
         
         faceDbConnection = DriverManager.getConnection("jdbc:sqlite:" + dbPath.toAbsolutePath());
+        try (Statement pragma = faceDbConnection.createStatement()) {
+            pragma.execute("PRAGMA busy_timeout = 5000");
+        }
         faceDbConnection.setAutoCommit(false);
         
         Path detectorModel = Path.of("models", "face", "det_10g.onnx");
@@ -1357,6 +1364,7 @@ public class MainController {
                     faceClusters.addAll(cached);
                     renameFaceButton.setDisable(false);
                     writeSidecarsButton.setDisable(false);
+                    if (generateTimelapseButton != null) generateTimelapseButton.setDisable(false);
                     int faces = faceClusters.stream().mapToInt(c -> c.faceCount).sum();
                     statusLabel.setText(String.format("Loaded %d people (%d faces) from cache",
                             faceClusters.size(), faces));
@@ -1388,6 +1396,7 @@ public class MainController {
                         faceClusters.addAll(newClusters);
                         renameFaceButton.setDisable(false);
                         writeSidecarsButton.setDisable(false);
+                        if (generateTimelapseButton != null) generateTimelapseButton.setDisable(false);
                         progressBar.setVisible(false);
                         detectFacesButton.setDisable(false);
                         int faces = newClusters.stream().mapToInt(c -> c.faceCount).sum();
@@ -1416,6 +1425,15 @@ public class MainController {
             }
         } catch (Exception e) {
             logger.debug("[FACE-UI] No cached face data or probe failed: {}", e.getMessage());
+            // Ensure the probe connection is fully closed to release DB file lock
+            try {
+                if (faceDbConnection != null && !faceDbConnection.isClosed()) {
+                    faceDbConnection.close();
+                    faceDbConnection = null;
+                }
+            } catch (Exception closeEx) {
+                logger.debug("[FACE-UI] Failed to close probe connection: {}", closeEx.getMessage());
+            }
         }
         
         statusLabel.setText("Initializing face detection...");
@@ -1498,6 +1516,7 @@ public class MainController {
             detectFacesButton.setDisable(false);
             renameFaceButton.setDisable(false);
             writeSidecarsButton.setDisable(false);
+            if (generateTimelapseButton != null) generateTimelapseButton.setDisable(false);
             
             int totalFaces = result.stream().mapToInt(c -> c.faceCount).sum();
             statusLabel.setText(String.format("Face detection complete: %d people found (%d faces)",
@@ -1630,5 +1649,202 @@ public class MainController {
         }));
         
         new Thread(task, "face-sidecars").start();
+    }
+    
+    @FXML
+    private void onGenerateTimelapse() {
+        FacePipeline.FaceClusterInfo selected = faceClusterListView.getSelectionModel().getSelectedItem();
+        if (selected == null) {
+            showAlert("Select a person cluster first.");
+            return;
+        }
+        if (faceDbConnection == null) {
+            showAlert("No face database available. Run face detection first.");
+            return;
+        }
+        
+        String name = (selected.personName != null && !selected.personName.isBlank())
+                ? selected.personName : "Person " + selected.clusterId;
+        
+        // Show settings dialog
+        Dialog<ButtonType> dialog = new Dialog<>();
+        dialog.setTitle("Generate Timelapse");
+        dialog.setHeaderText("Create timelapse for " + name + " (" + selected.faceCount + " faces)");
+        
+        GridPane grid = new GridPane();
+        grid.setHgap(10);
+        grid.setVgap(10);
+        grid.setPadding(new javafx.geometry.Insets(20, 20, 10, 10));
+        
+        Spinner<Integer> outputSizeSpinner = new Spinner<>(256, 1920, 
+                com.labelingvector.timelapse.TimelapseGenerator.DEFAULT_OUTPUT_SIZE, 128);
+        outputSizeSpinner.setEditable(true);
+        outputSizeSpinner.setPrefWidth(100);
+        
+        Spinner<Integer> fpsSpinner = new Spinner<>(10, 60,
+                com.labelingvector.timelapse.TimelapseGenerator.DEFAULT_FPS, 5);
+        fpsSpinner.setEditable(true);
+        fpsSpinner.setPrefWidth(80);
+        
+        Spinner<Double> holdSpinner = new Spinner<>(0.05, 2.0,
+                com.labelingvector.timelapse.TimelapseGenerator.DEFAULT_HOLD_DURATION, 0.05);
+        holdSpinner.setEditable(true);
+        holdSpinner.setPrefWidth(80);
+        
+        Spinner<Double> transSpinner = new Spinner<>(0.1, 2.0,
+                com.labelingvector.timelapse.TimelapseGenerator.DEFAULT_TRANSITION_DURATION, 0.05);
+        transSpinner.setEditable(true);
+        transSpinner.setPrefWidth(80);
+        
+        CheckBox colorNormCb = new CheckBox("Enable color normalization");
+        colorNormCb.setSelected(true);
+        
+        grid.add(new Label("Output size (px):"), 0, 0);
+        grid.add(outputSizeSpinner, 1, 0);
+        grid.add(new Label("FPS:"), 0, 1);
+        grid.add(fpsSpinner, 1, 1);
+        grid.add(new Label("Hold duration (s):"), 0, 2);
+        grid.add(holdSpinner, 1, 2);
+        grid.add(new Label("Transition duration (s):"), 0, 3);
+        grid.add(transSpinner, 1, 3);
+        grid.add(colorNormCb, 0, 4, 2, 1);
+        
+        dialog.getDialogPane().setContent(grid);
+        dialog.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
+        
+        var result = dialog.showAndWait();
+        if (result.isEmpty() || result.get() != ButtonType.OK) return;
+        
+        int outputSize = outputSizeSpinner.getValue();
+        int fps = fpsSpinner.getValue();
+        float holdDuration = holdSpinner.getValue().floatValue();
+        float transitionDuration = transSpinner.getValue().floatValue();
+        boolean colorNorm = colorNormCb.isSelected();
+        int clusterId = selected.clusterId;
+        
+        logger.info("[TIMELAPSE-UI] Generating timelapse for '{}' (cluster {}): {}x{} @ {}fps, hold={}s, trans={}s, colorNorm={}",
+                name, clusterId, outputSize, outputSize, fps, holdDuration, transitionDuration, colorNorm);
+        
+        statusLabel.setText("Generating timelapse for " + name + "...");
+        progressBar.setVisible(true);
+        progressBar.setProgress(0);
+        generateTimelapseButton.setDisable(true);
+        
+        Path workDir;
+        try {
+            Path faceDataDir = Path.of(System.getProperty("user.home"), ".labeling-vector", "face-data");
+            workDir = faceDataDir.resolve("timelapse");
+            Files.createDirectories(workDir);
+        } catch (IOException ex) {
+            showAlert("Failed to create work directory: " + ex.getMessage());
+            generateTimelapseButton.setDisable(false);
+            progressBar.setVisible(false);
+            return;
+        }
+        
+        final Path finalWorkDir = workDir;
+        
+        Task<Path> task = new Task<>() {
+            @Override
+            protected Path call() throws Exception {
+                com.labelingvector.timelapse.TimelapseGenerator generator = 
+                        new com.labelingvector.timelapse.TimelapseGenerator(faceDbConnection, finalWorkDir);
+                generator.setOutputSize(outputSize)
+                        .setFps(fps)
+                        .setHoldDuration(holdDuration)
+                        .setTransitionDuration(transitionDuration)
+                        .setColorNormalization(colorNorm)
+                        .setProgressCallback(progress -> Platform.runLater(() -> {
+                            statusLabel.setText(progress.message);
+                            if (progress.total > 0) {
+                                progressBar.setProgress((double) progress.percent / progress.total);
+                            }
+                        }));
+                return generator.generate(clusterId);
+            }
+        };
+        
+        task.setOnSucceeded(e -> Platform.runLater(() -> {
+            progressBar.setVisible(false);
+            generateTimelapseButton.setDisable(false);
+            Path output = task.getValue();
+            if (output != null && Files.exists(output)) {
+                boolean isVideo = output.toString().endsWith(".mp4");
+                String msg = (isVideo ? "Timelapse video" : "Timelapse frames") + " ready: " + output.toAbsolutePath();
+                statusLabel.setText(msg);
+                logger.info("[TIMELAPSE-UI] {}", msg);
+                
+                if (isVideo) {
+                    // Let the user choose where to save the final video
+                    javafx.stage.FileChooser fileChooser = new javafx.stage.FileChooser();
+                    fileChooser.setTitle("Save Timelapse Video");
+                    fileChooser.setInitialFileName(output.getFileName().toString());
+                    fileChooser.getExtensionFilters().add(
+                            new javafx.stage.FileChooser.ExtensionFilter("MP4 Video", "*.mp4"));
+                    if (currentPhotoFolder != null) {
+                        fileChooser.setInitialDirectory(currentPhotoFolder.toFile());
+                    }
+                    
+                    java.io.File saveFile = fileChooser.showSaveDialog(
+                            generateTimelapseButton.getScene().getWindow());
+                    
+                    if (saveFile != null) {
+                        try {
+                            Files.copy(output, saveFile.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                            long sizeKB = Files.size(saveFile.toPath()) / 1024;
+                            statusLabel.setText("Timelapse saved: " + saveFile.getAbsolutePath() + " (" + sizeKB + " KB)");
+                            logger.info("[TIMELAPSE-UI] Timelapse saved to: {} ({}KB)", saveFile.getAbsolutePath(), sizeKB);
+                            
+                            // Offer to open the folder containing the saved file
+                            try {
+                                java.awt.Desktop.getDesktop().open(saveFile.getParentFile());
+                            } catch (Exception ex) {
+                                logger.debug("[TIMELAPSE-UI] Could not auto-open folder: {}", ex.getMessage());
+                            }
+                        } catch (IOException copyEx) {
+                            logger.error("[TIMELAPSE-UI] Failed to copy timelapse to {}: {}", saveFile, copyEx.getMessage());
+                            showAlert("Failed to save timelapse: " + copyEx.getMessage());
+                        }
+                    } else {
+                        statusLabel.setText("Timelapse ready (not saved): " + output.toAbsolutePath());
+                        logger.info("[TIMELAPSE-UI] User cancelled save dialog. Video at: {}", output);
+                    }
+                } else {
+                    // Frames directory fallback (no FFmpeg)
+                    Alert info = new Alert(Alert.AlertType.INFORMATION);
+                    info.setTitle("Timelapse Frames Ready");
+                    info.setHeaderText("Timelapse frames rendered (FFmpeg not available for video encoding)");
+                    info.setContentText("Frames saved in: " + output.toAbsolutePath());
+                    
+                    ButtonType openFolder = new ButtonType("Open Folder");
+                    ButtonType ok = new ButtonType("OK", ButtonBar.ButtonData.OK_DONE);
+                    info.getButtonTypes().setAll(openFolder, ok);
+                    
+                    info.showAndWait().ifPresent(btn -> {
+                        if (btn == openFolder) {
+                            try {
+                                java.awt.Desktop.getDesktop().open(output.toFile());
+                            } catch (Exception ex) {
+                                logger.warn("[TIMELAPSE-UI] Could not open folder: {}", ex.getMessage());
+                            }
+                        }
+                    });
+                }
+            } else {
+                statusLabel.setText("Timelapse generation failed");
+                showAlert("Timelapse generation failed. Check logs for details.");
+            }
+        }));
+        
+        task.setOnFailed(e -> Platform.runLater(() -> {
+            progressBar.setVisible(false);
+            generateTimelapseButton.setDisable(false);
+            Throwable ex = task.getException();
+            logger.error("[TIMELAPSE-UI] Timelapse generation failed", ex);
+            statusLabel.setText("Timelapse failed: " + ex.getMessage());
+            showAlert("Timelapse generation failed:\n" + ex.getMessage());
+        }));
+        
+        new Thread(task, "timelapse-gen").start();
     }
 }
