@@ -145,6 +145,8 @@ public class LabelingService {
             metadata.setActivities(acts);
             metadata.setProperties(props);
             
+            metadata.setClipEmbedding(globalEmb);
+            
             ImageMetadata.QualityStats quality = ImageUtils.computeQualityStats(image);
             metadata.setQuality(quality);
             

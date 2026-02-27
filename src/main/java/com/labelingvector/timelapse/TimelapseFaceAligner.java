@@ -4,6 +4,7 @@ import com.drew.imaging.ImageMetadataReader;
 import com.drew.metadata.Metadata;
 import com.drew.metadata.exif.ExifIFD0Directory;
 import com.labelingvector.timelapse.TimelapseDataService.TimelapseFrame;
+import com.labelingvector.util.ImageUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -34,8 +35,8 @@ public class TimelapseFaceAligner {
     /** Output frame size in pixels (square). */
     private final int outputSize;
 
-    /** Burst group IDs for each successfully aligned frame (populated by alignFrames). */
-    private int[] alignedBurstGroupIds = new int[0];
+    /** Timestamps for each successfully aligned frame (populated by alignFrames). */
+    private List<java.time.LocalDateTime> alignedTimestamps = new ArrayList<>();
 
     /**
      * Maximum dimension used during face detection (subsampling threshold).
@@ -71,7 +72,7 @@ public class TimelapseFaceAligner {
                                    ProgressCallback progressCallback) throws IOException {
         java.nio.file.Files.createDirectories(outputDir);
         List<Path> alignedPaths = new ArrayList<>();
-        List<Integer> burstIds = new ArrayList<>();
+        List<java.time.LocalDateTime> timestamps = new ArrayList<>();
 
         int total = frames.size();
         int succeeded = 0;
@@ -81,30 +82,66 @@ public class TimelapseFaceAligner {
             TimelapseFrame frame = frames.get(i);
 
             try {
-                File imageFile = Path.of(frame.imagePath).toFile();
-                BufferedImage sourceImage = ImageIO.read(imageFile);
-                if (sourceImage == null) {
-                    logger.warn("[TIMELAPSE-ALIGN] Could not read image: {}", frame.imagePath);
+                // Load the best available image (original high-res if resolved, else DB path)
+                String bestPath = frame.getBestImagePath();
+                File imageFile = Path.of(bestPath).toFile();
+                BufferedImage sourceImage;
+                try {
+                    sourceImage = ImageUtils.loadImage(imageFile.toPath());
+                } catch (IOException ex) {
+                    logger.warn("[TIMELAPSE-ALIGN] Could not read image: {} ({})", bestPath, ex.getMessage());
                     continue;
                 }
 
-                // Apply EXIF orientation so the image is always upright
-                sourceImage = applyExifOrientation(sourceImage, imageFile);
+                // Read EXIF orientation BEFORE rotation — we need it for coordinate transforms
+                int exifOrientation = readExifOrientation(imageFile);
 
-                // Compute scale factor: DB coords are relative to the subsampled image
-                // that was used during face detection
-                int origW = sourceImage.getWidth();
-                int origH = sourceImage.getHeight();
-                float scaleFactor = computeScaleFactor(origW, origH);
+                // Raw (pre-rotation) dimensions — detection coords are in this space
+                int rawW = sourceImage.getWidth();
+                int rawH = sourceImage.getHeight();
+
+                // Apply EXIF orientation so the image is always upright
+                sourceImage = applyExifOrientation(sourceImage, exifOrientation);
+
+                // Compute scale factor using RAW (pre-rotation) dimensions, because
+                // face detection ran on the raw image (ImageIO ignores EXIF orientation).
+                float scaleFactor;
+
+                if (frame.originalImagePath != null) {
+                    // Detection ran on a thumbnail, but we loaded the original.
+                    File thumbFile = Path.of(frame.imagePath).toFile();
+                    try {
+                        BufferedImage thumbImg = ImageIO.read(thumbFile);
+                        if (thumbImg != null) {
+                            int thumbW = thumbImg.getWidth();
+                            int thumbH = thumbImg.getHeight();
+                            thumbImg.flush();
+                            scaleFactor = Math.max((float) rawW / thumbW, (float) rawH / thumbH);
+                            logger.debug("[TIMELAPSE-ALIGN] Thumbnail→original scale: {}x{} → {}x{}, factor={}",
+                                    thumbW, thumbH, rawW, rawH, String.format("%.1f", scaleFactor));
+                        } else {
+                            scaleFactor = computeScaleFactor(rawW, rawH);
+                        }
+                    } catch (IOException ex) {
+                        logger.debug("[TIMELAPSE-ALIGN] Could not read thumbnail for scale: {}", ex.getMessage());
+                        scaleFactor = computeScaleFactor(rawW, rawH);
+                    }
+                } else {
+                    // Normal case: detection ran on a subsampled version of the same image
+                    scaleFactor = computeScaleFactor(rawW, rawH);
+                }
 
                 BufferedImage aligned;
                 if (frame.landmarks != null) {
                     float[][] scaledLandmarks = scaleLandmarks(frame.landmarks, scaleFactor);
+                    // Transform landmarks from raw image coords to EXIF-rotated coords
+                    scaledLandmarks = transformLandmarksForExif(scaledLandmarks, exifOrientation, rawW, rawH, scaleFactor);
                     aligned = alignWithLandmarks(sourceImage, scaledLandmarks);
                     succeeded++;
                 } else {
-                    // Fallback: center-crop around scaled bbox
-                    aligned = alignWithBbox(sourceImage, frame, scaleFactor);
+                    // Fallback: transform bbox coords for EXIF, then center-crop
+                    TimelapseFrame rotatedFrame = transformBboxForExif(frame, scaleFactor, exifOrientation, rawW, rawH);
+                    aligned = alignWithBbox(sourceImage, rotatedFrame, 1.0f); // coords already in final space
                     fallback++;
                 }
 
@@ -113,11 +150,11 @@ public class TimelapseFaceAligner {
                 Path framePath = outputDir.resolve(frameName);
                 ImageIO.write(aligned, "png", framePath.toFile());
                 alignedPaths.add(framePath);
-                burstIds.add(frame.burstGroupId);
+                timestamps.add(frame.timestamp);
 
             } catch (Exception e) {
                 logger.warn("[TIMELAPSE-ALIGN] Failed to align frame {} ({}): {}",
-                        i, Path.of(frame.imagePath).getFileName(), e.getMessage());
+                        i, Path.of(frame.getBestImagePath()).getFileName(), e.getMessage());
             }
 
             if (progressCallback != null) {
@@ -125,8 +162,8 @@ public class TimelapseFaceAligner {
             }
         }
 
-        // Store burst group IDs for successfully aligned frames
-        alignedBurstGroupIds = burstIds.stream().mapToInt(Integer::intValue).toArray();
+        // Store timestamps for successfully aligned frames
+        alignedTimestamps = timestamps;
 
         logger.info("[TIMELAPSE-ALIGN] Aligned {} frames ({} landmark-based, {} bbox-fallback, {} failed)",
                 alignedPaths.size(), succeeded, fallback, total - succeeded - fallback);
@@ -135,11 +172,11 @@ public class TimelapseFaceAligner {
     }
 
     /**
-     * Get the burst group IDs corresponding to the aligned frames returned by the last
-     * call to {@link #alignFrames}. The array length matches the number of aligned paths.
+     * Get the timestamps corresponding to the aligned frames returned by the last
+     * call to {@link #alignFrames}. The list length matches the number of aligned paths.
      */
-    public int[] getAlignedBurstGroupIds() {
-        return alignedBurstGroupIds;
+    public List<java.time.LocalDateTime> getAlignedTimestamps() {
+        return alignedTimestamps;
     }
 
     /**
@@ -320,20 +357,29 @@ public class TimelapseFaceAligner {
     }
 
     /**
-     * Read EXIF orientation tag and rotate/flip the image to be upright.
-     * Java's ImageIO.read() ignores EXIF orientation, so photos from cameras
-     * that store orientation in EXIF (e.g., Nikon, smartphones) may appear rotated.
+     * Read the EXIF orientation tag from an image file.
+     * Returns 1 (upright) if no tag found or on error.
      */
-    private BufferedImage applyExifOrientation(BufferedImage image, File imageFile) {
+    private int readExifOrientation(File imageFile) {
         try {
             Metadata metadata = ImageMetadataReader.readMetadata(imageFile);
             ExifIFD0Directory exifDir = metadata.getFirstDirectoryOfType(ExifIFD0Directory.class);
-            if (exifDir == null || !exifDir.containsTag(ExifIFD0Directory.TAG_ORIENTATION)) {
-                return image;
+            if (exifDir != null && exifDir.containsTag(ExifIFD0Directory.TAG_ORIENTATION)) {
+                return exifDir.getInt(ExifIFD0Directory.TAG_ORIENTATION);
             }
+        } catch (Exception e) {
+            logger.debug("[TIMELAPSE-ALIGN] Could not read EXIF orientation: {}", e.getMessage());
+        }
+        return 1;
+    }
 
-            int orientation = exifDir.getInt(ExifIFD0Directory.TAG_ORIENTATION);
-            if (orientation == 1) return image; // Already upright
+    /**
+     * Apply EXIF orientation to make the image upright.
+     * Java's ImageIO.read() ignores EXIF orientation, so photos from cameras
+     * that store orientation in EXIF (e.g., Nikon, smartphones) may appear rotated.
+     */
+    private BufferedImage applyExifOrientation(BufferedImage image, int orientation) {
+        if (orientation == 1) return image; // Already upright
 
             int w = image.getWidth();
             int h = image.getHeight();
@@ -387,11 +433,104 @@ public class TimelapseFaceAligner {
             logger.debug("[TIMELAPSE-ALIGN] Applied EXIF orientation {} ({}x{} → {}x{})",
                     orientation, w, h, newW, newH);
             return rotated;
+    }
 
-        } catch (Exception e) {
-            logger.debug("[TIMELAPSE-ALIGN] Could not read EXIF orientation: {}", e.getMessage());
-            return image;
+    /**
+     * Transform landmark coordinates from raw (unrotated) image space to EXIF-rotated space.
+     * The landmarks have already been scaled by scaleFactor, so rawW/rawH are the full-res
+     * raw dimensions (before rotation). The scaled full-res dimensions are rawW*scaleFactor, rawH*scaleFactor
+     * but since landmarks are already scaled, we use rawW and rawH scaled.
+     *
+     * @param landmarks  already-scaled landmark coords in raw image space
+     * @param orientation EXIF orientation tag
+     * @param rawW       raw image width (before rotation, before scaling)
+     * @param rawH       raw image height (before rotation, before scaling)
+     * @param scaleFactor scale applied to landmarks (detection→full-res)
+     */
+    private float[][] transformLandmarksForExif(float[][] landmarks, int orientation,
+                                                  int rawW, int rawH, float scaleFactor) {
+        if (orientation <= 1) return landmarks;
+
+        // The full-res raw dimensions (landmarks are already in this space after scaling)
+        float fullW = rawW;  // NOT * scaleFactor — landmarks already scaled
+        float fullH = rawH;
+        // Actually: landmarks were scaled FROM detection coords TO full-res coords.
+        // So they're now in the coordinate system of size (rawW x rawH).
+        // We need to transform them to the rotated coordinate system.
+
+        float[][] result = new float[landmarks.length][2];
+        for (int i = 0; i < landmarks.length; i++) {
+            float x = landmarks[i][0];
+            float y = landmarks[i][1];
+            result[i] = transformPointForExif(x, y, orientation, fullW, fullH);
         }
+        return result;
+    }
+
+    /**
+     * Transform a single point from raw image space to EXIF-rotated space.
+     * Must exactly match the pixel transformation in applyExifOrientation().
+     */
+    private float[] transformPointForExif(float x, float y, int orientation, float imgW, float imgH) {
+        switch (orientation) {
+            case 2: // Flip horizontal
+                return new float[]{imgW - x, y};
+            case 3: // Rotate 180
+                return new float[]{imgW - x, imgH - y};
+            case 4: // Flip vertical
+                return new float[]{x, imgH - y};
+            case 5: // Transpose (rotate 90 CW + flip horizontal)
+                return new float[]{y, x};
+            case 6: // Rotate 90 CW: (x,y) -> (imgH - y, x)
+                return new float[]{imgH - y, x};
+            case 7: // Transverse (rotate 90 CCW + flip horizontal)
+                return new float[]{imgH - y, imgW - x};
+            case 8: // Rotate 90 CCW: (x,y) -> (y, imgW - x)
+                return new float[]{y, imgW - x};
+            default:
+                return new float[]{x, y};
+        }
+    }
+
+    /**
+     * Transform a TimelapseFrame's bbox from raw (unrotated) coords to EXIF-rotated coords.
+     * Returns a new frame with transformed bbox coords (already in final pixel space).
+     */
+    private TimelapseFrame transformBboxForExif(TimelapseFrame frame, float scaleFactor,
+                                                  int orientation, int rawW, int rawH) {
+        if (orientation <= 1) {
+            // No rotation, just scale the bbox
+            TimelapseFrame tf = new TimelapseFrame();
+            tf.bboxX1 = (int) (frame.bboxX1 * scaleFactor);
+            tf.bboxY1 = (int) (frame.bboxY1 * scaleFactor);
+            tf.bboxX2 = (int) (frame.bboxX2 * scaleFactor);
+            tf.bboxY2 = (int) (frame.bboxY2 * scaleFactor);
+            return tf;
+        }
+
+        // Scale bbox to full-res raw coords first
+        float x1 = frame.bboxX1 * scaleFactor;
+        float y1 = frame.bboxY1 * scaleFactor;
+        float x2 = frame.bboxX2 * scaleFactor;
+        float y2 = frame.bboxY2 * scaleFactor;
+
+        // Transform all four corners and find the bounding box
+        float[] tl = transformPointForExif(x1, y1, orientation, rawW, rawH);
+        float[] tr = transformPointForExif(x2, y1, orientation, rawW, rawH);
+        float[] bl = transformPointForExif(x1, y2, orientation, rawW, rawH);
+        float[] br = transformPointForExif(x2, y2, orientation, rawW, rawH);
+
+        float minX = Math.min(Math.min(tl[0], tr[0]), Math.min(bl[0], br[0]));
+        float minY = Math.min(Math.min(tl[1], tr[1]), Math.min(bl[1], br[1]));
+        float maxX = Math.max(Math.max(tl[0], tr[0]), Math.max(bl[0], br[0]));
+        float maxY = Math.max(Math.max(tl[1], tr[1]), Math.max(bl[1], br[1]));
+
+        TimelapseFrame tf = new TimelapseFrame();
+        tf.bboxX1 = (int) minX;
+        tf.bboxY1 = (int) minY;
+        tf.bboxX2 = (int) maxX;
+        tf.bboxY2 = (int) maxY;
+        return tf;
     }
 
     public int getOutputSize() {

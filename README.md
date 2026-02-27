@@ -55,10 +55,16 @@ labeling-vector/
 │   │   ├── ThumbnailCacheService.java     # Thumbnail generation and caching
 │   │   ├── MetadataWriterService.java     # XMP/JSON metadata export
 │   │   └── PostProcessor.java             # Tag rules, synonyms, conflict resolution
+│   ├── scoring/                           # Photo quality scoring engine
+│   │   ├── PhotoScoringService.java       # 4-school ensemble scorer + best-picks selection
+│   │   ├── PhotoScore.java                # Score data model (per-school + raw metrics)
+│   │   ├── ScoringWeights.java            # Configurable school weights (persisted JSON)
+│   │   └── ScoringCacheService.java       # Per-cluster score cache (JSON)
 │   ├── ui/                                # JavaFX UI components
 │   │   ├── MainController.java            # Main application controller (orchestrates everything)
 │   │   ├── ClusterListCell.java           # Cluster list item renderer with tooltip
-│   │   └── PhotoTile.java                 # Photo thumbnail tile with tags overlay
+│   │   ├── PhotoTile.java                 # Photo thumbnail tile with tags overlay
+│   │   └── PhotoViewerOverlay.java        # Full-screen photo viewer with EXIF orientation
 │   └── util/                              # Utilities
 │       ├── ImageUtils.java                # Image loading, HEIC conversion, crop generation
 │       └── ExifUtils.java                 # EXIF/GPS metadata extraction
@@ -68,6 +74,7 @@ labeling-vector/
 │   │   └── index_v1.json                  # Label-to-embedding index
 │   └── ontology/                          # Runtime ontology files (copied from ontology/)
 ├── src/test/java/com/labelingvector/      # Unit tests
+│   ├── PhotoScoringServiceTest.java       # Tests for scoring engine + best-picks (23 tests)
 │   ├── EventTypeScorerTest.java           # Tests for scoring, cross-suppression, dominance
 │   ├── ClusteringServiceTest.java         # Tests for clustering algorithm
 │   └── service/
@@ -106,6 +113,25 @@ User clicks "Run Sequence"
     │
     └──► ClusterCacheService.java (save to .labeling-cache/clusters.json)
             └── ThumbnailCacheService.java (generate JPEG thumbnails)
+
+User clicks "Score Photos" (per cluster)
+    │
+    ▼
+PhotoScoringService.java (4-school ensemble scoring)
+    ├── School 1: Technical Quality (pixel-level metrics)
+    ├── School 2: Visual Appeal (color, composition)
+    ├── School 3: Semantic Interest (CLIP aesthetic, tags, faces)
+    ├── School 4: Context (golden hour, resolution)
+    ├── selectBestPicks() → mini-cluster grouping + dedup
+    └── ScoringCacheService.java (save to .labeling-cache/scoring/)
+
+User clicks a photo thumbnail
+    │
+    ▼
+PhotoViewerOverlay.java (full-screen viewer)
+    ├── EXIF orientation correction (auto-rotate)
+    ├── Left/right arrow navigation
+    └── Escape to close
 ```
 
 ### Data Flow Per Cluster
@@ -116,6 +142,8 @@ User clicks "Run Sequence"
 4. **Title generation** (ClusterDescriptionService): Apply title business rules (10% rule + >9.9 rule + selfie rule)
 5. **Description generation** (ClusterDescriptionService): Feed top 15 tags to LLM → parse 20-word description
 6. **Persistence** (ClusterCacheService): Serialize everything to JSON
+7. **Photo scoring** (PhotoScoringService): Each photo → 4-school ensemble → final 1-10 score → best-picks selection
+8. **Photo viewing** (PhotoViewerOverlay): Click any thumbnail → full-screen EXIF-corrected display with arrow navigation
 
 ---
 
@@ -306,6 +334,202 @@ When loading from cache:
 3. "Run Sequence" button is enabled immediately (no CLIP model initialization needed)
 4. On "Run Sequence": tag extraction is **skipped** for photos that already have metadata; only scoring + title + LLM description are recomputed
 5. This allows rapid iteration on scoring rules without re-running the expensive CLIP pipeline
+
+---
+
+## Photo Quality Scoring Engine
+
+The photo scoring system evaluates every photo in a cluster using a **4-school ensemble architecture**. Each school produces an independent sub-score in the range [0, 1], which are then combined via configurable weights into a final score on the **1–10 display scale**.
+
+Scoring is triggered per-cluster via the **"Score Photos"** button in the Events tab. Results are cached to `.labeling-cache/scoring/` as JSON and reloaded instantly on subsequent visits.
+
+### Scoring Schools
+
+#### School 1 — Technical Quality (default weight: 0.20)
+
+Measures objective image quality using pixel-level analysis. Computed from the **thumbnail JPEG** (200px) for speed.
+
+| Metric | How it's computed | What it measures |
+|---|---|---|
+| **Sharpness** | Laplacian variance of grayscale image | Overall focus quality |
+| **Center sharpness** | Laplacian variance of center 50% crop | Subject focus (center-weighted) |
+| **Noise estimate** | Median absolute deviation of Laplacian | Sensor noise / grain |
+| **Exposure** | Mean brightness of grayscale; penalizes deviation from 0.45 target | Over/under-exposure |
+| **Contrast** | Standard deviation of grayscale pixel values | Tonal range |
+| **Histogram quality** | Counts empty bins in 64-bin brightness histogram; penalizes gaps | Clipping and posterization |
+
+**Sub-score formula**: Each metric is normalized to [0, 1] within the cluster (min-max), then averaged with equal weight into `schoolTechnical`.
+
+#### School 2 — Visual Appeal (default weight: 0.40)
+
+Measures aesthetic qualities that make a photo visually pleasing. Designed to favor **nature and landscape beauty**.
+
+| Metric | How it's computed | What it measures |
+|---|---|---|
+| **Color richness** | Number of distinct hue bins (out of 36) with ≥0.5% pixel coverage | Color diversity and vibrancy |
+| **Saturation** | Mean saturation across all pixels in HSB color space | Color intensity |
+| **Warmth** | Fraction of pixels in warm hue range (reds, oranges, yellows: 0°–60° and 300°–360°) | Golden/warm color tone |
+| **Sky presence** | Fraction of pixels in the top 1/3 of the image that are blue-ish (hue 180°–250°, saturation > 0.15, brightness > 0.3) | Open sky, landscapes |
+| **Composition** | Rule-of-thirds variance: measures how much visual energy concentrates at the 4 power points vs. uniform distribution | Compositional interest |
+
+**Sub-score formula**: Each metric is normalized to [0, 1] within the cluster (min-max), then averaged with equal weight into `schoolVisualAppeal`.
+
+**Design note**: The sky presence metric and color richness are specifically designed to boost photos with natural scenery — blue skies, colorful landscapes, sunsets. This is intentional: visual appeal is tuned toward nature photography.
+
+#### School 3 — Semantic Interest (default weight: 0.40)
+
+Measures how interesting the photo's content is, using CLIP embeddings and labeling metadata.
+
+| Metric | How it's computed | What it measures |
+|---|---|---|
+| **CLIP aesthetic** | Cosine similarity between the photo's CLIP embedding and a pre-computed "outstanding photograph" text embedding, minus similarity to "horrible photograph" | Neural aesthetic judgment |
+| **Tag boost** | Counts high-value tags from the photo's labeling metadata: nature, culture, celebration, adventure, travel, etc. Normalized by max possible (10 tags) | Semantic richness of content |
+| **Face bonus** | 0.3 bonus if the photo has ≥1 detected face (from labeling metadata: person, group of people, selfie, baby, child) | People presence boost |
+
+**Sub-score formula**: CLIP aesthetic is normalized [0, 1] within cluster. Tag boost and face bonus are added as raw values. Combined into `schoolSemantic`, clamped to [0, 1].
+
+**CLIP aesthetic detail**: Uses stored CLIP embeddings from the labeling pipeline (512-dim ViT-B/32). If no CLIP embedding is available for a photo, the aesthetic score defaults to 0.5 (neutral).
+
+#### School 4 — Context (default weight: 0.00)
+
+Measures contextual quality signals that don't come from pixel analysis. **Currently disabled by default** (weight = 0.00) because it was found to not contribute meaningfully to photo quality ranking.
+
+| Metric | How it's computed | What it measures |
+|---|---|---|
+| **Golden hour** | Uses GPS coordinates + timestamp to compute solar position via astronomical formula; checks if sun altitude is within golden hour range (0°–15° above horizon) | Magic light conditions |
+| **Resolution bonus** | `min(1.0, totalPixels / 12_000_000)` — scales linearly up to 12MP | Image resolution quality |
+
+**Sub-score formula**: Golden hour (0 or 1) weighted at 60%, resolution bonus weighted at 40%, combined into `schoolContext`.
+
+**Why disabled**: Golden hour requires GPS data (often missing), and resolution is uniform within most camera rolls. The signal-to-noise ratio was too low to justify its weight.
+
+### Ensemble Score Computation
+
+The final score is a weighted average of the 4 school sub-scores:
+
+```
+weighted_score = (wTechnical × schoolTechnical + wVisualAppeal × schoolVisualAppeal
+                + wSemantic × schoolSemantic + wContext × schoolContext)
+                / (wTechnical + wVisualAppeal + wSemantic + wContext)
+
+final_score = 1.0 + 9.0 × weighted_score    // maps [0,1] → [1,10]
+```
+
+**Default weights** (tunable via GUI sliders in the Scoring Weights tab):
+
+| School | Weight | Rationale |
+|---|---|---|
+| Technical | 0.20 | Baseline quality — sharp and properly exposed |
+| Visual Appeal | 0.40 | Dominant signal — favors colorful, well-composed nature shots |
+| Semantic | 0.40 | Content richness — interesting subjects, aesthetic CLIP judgment |
+| Context | 0.00 | Disabled — golden hour/resolution too noisy |
+
+Weights are persisted to `~/.labeling-vector/scoring-weights.json` across sessions.
+
+### Normalization
+
+All raw metrics are normalized **within each cluster** using min-max scaling:
+
+```
+normalized = (raw - min_in_cluster) / (max_in_cluster - min_in_cluster)
+```
+
+This means scores are **relative within a cluster**, not absolute. A score of 8.5 in a cluster of excellent photos means something different than 8.5 in a cluster of poor photos. This is by design: we want to find the **best photos within each event**, not compare across events.
+
+### Best Picks Selection Algorithm
+
+After scoring, the system selects the **best representative photos** from each cluster. The algorithm has 6 steps:
+
+#### Step 1 — Timestamp Sorting
+
+All photos with EXIF timestamps are sorted chronologically. Photos without timestamps go to a separate "no-time" pool.
+
+#### Step 2 — Mini-Cluster Grouping
+
+Photos are grouped into **mini-clusters** based on timestamp proximity: consecutive photos within **5 minutes** of each other belong to the same mini-cluster. This identifies "moments" — bursts of photos taken at the same scene.
+
+```
+MINI_CLUSTER_GAP_SECONDS = 300 (5 minutes)
+```
+
+#### Step 3 — Winner Selection
+
+- **Multi-photo mini-clusters** (2+ photos): The highest-scoring photo is selected as the **cluster winner**, representing that moment.
+- **Singletons** (1 photo, no close neighbor): Added to the singletons pool.
+- Photos without timestamps also go to the singletons pool.
+
+#### Step 4 — Guaranteed Cluster Winners
+
+All mini-cluster winners are **guaranteed picks** — they represent different moments in time and are never deduplicated against each other. Each winner is added directly to the final selection.
+
+#### Step 5 — Singleton Selection with Deduplication
+
+The top **5 singletons** (by score) are considered for addition. Each singleton is checked for visual similarity against all already-selected photos using:
+
+```
+similarity = max(CLIP_cosine_similarity, color_fingerprint_cosine_similarity)
+```
+
+If `similarity > threshold` (default 0.80), the singleton is **skipped** as a duplicate. Otherwise it's added. This prevents near-identical standalone photos from both appearing.
+
+**Similarity uses two signals**:
+- **CLIP embedding similarity**: 512-dim cosine similarity captures semantic/visual similarity (e.g., same scene from slightly different angle)
+- **Color fingerprint similarity**: 48-dim HSB histogram cosine similarity catches color-identical frames even when CLIP sees them as different
+
+The **maximum** of both is used, so either signal alone can trigger deduplication.
+
+#### Step 6 — Fillup Rule (Minimum 5 Picks)
+
+If after steps 4 and 5 the total number of picks is **fewer than 5**, the algorithm goes back into all mini-clusters and pulls additional diverse photos:
+
+1. Collect all photos not yet selected from all mini-clusters
+2. Sort by score (highest first)
+3. Greedily add photos that pass the similarity dedup check against already-selected picks
+4. Stop when 5 picks are reached or all candidates are exhausted
+
+```
+MIN_DESIRED_PICKS = 5
+```
+
+This ensures that even when all photos fall into a single mini-cluster (e.g., one 45-minute hiking session), the user still gets up to 5 diverse best picks rather than just 1 winner.
+
+#### Selection Parameters
+
+| Parameter | Value | Description |
+|---|---|---|
+| Mini-cluster gap | 5 minutes (300s) | Max time between photos in same mini-cluster |
+| Max singleton picks | 5 | Max standalone photos to consider |
+| Min desired picks | 5 | Fillup target if fewer picks after steps 4+5 |
+| Similarity threshold | 0.80 | Dedup threshold (0 = identical only, 1 = skip everything) |
+
+### Photo Viewer
+
+Clicking any photo thumbnail opens the **PhotoViewerOverlay**, a full-screen viewer overlaid on the application window.
+
+| Feature | Detail |
+|---|---|
+| **EXIF orientation** | Reads EXIF orientation tag (1–8) and applies correct rotation/flip so photos display upright regardless of how the camera stored them |
+| **Navigation** | Left/right arrow keys to move between photos in the current cluster |
+| **Close** | Escape key or click outside the image |
+| **Scaling** | Photos are scaled to fit the window while preserving aspect ratio |
+| **Background** | Semi-transparent dark overlay behind the photo |
+
+### Scoring Cache
+
+Scores are cached per-cluster in `.labeling-cache/scoring/`:
+
+```
+<photo-folder>/
+├── .labeling-cache/
+│   ├── clusters.json
+│   ├── thumbnails/
+│   └── scoring/
+│       ├── cluster_0_scores.json
+│       ├── cluster_1_scores.json
+│       └── ...
+```
+
+Each file contains the full `PhotoScore` array including all raw metrics, normalized values, school sub-scores, fingerprints, and the final score. Re-scoring overwrites the cache.
 
 ---
 
@@ -557,7 +781,24 @@ This generates `embeddings_v1.bin` (float16) and `index_v1.json` in `src/main/re
 
 ## Version History
 
-### v3 (current) — `stable-v1`
+### v4 (current) — `stable-v4-photo-scoring`
+
+- **4-school ensemble photo scoring engine**: Technical Quality, Visual Appeal, Semantic Interest, Context — each producing independent [0,1] sub-scores combined into a 1–10 final score
+- **Pixel-level quality metrics**: sharpness (Laplacian variance), center sharpness, noise estimation, exposure analysis, contrast, histogram quality, color richness, saturation, warmth, sky presence, rule-of-thirds composition
+- **CLIP aesthetic scoring**: uses stored 512-dim CLIP embeddings to compute neural aesthetic judgment (similarity to "outstanding photograph" minus "horrible photograph")
+- **Semantic tag boost**: rewards photos containing high-value content tags (nature, culture, celebration, adventure, travel)
+- **Context scoring**: golden hour detection via GPS + solar position math, resolution bonus (disabled by default — weight 0.00)
+- **Default weight tuning**: Technical=0.20, Visual Appeal=0.40, Semantic=0.40, Context=0.00 — favors visually beautiful nature shots over pure technical quality
+- **GUI weight sliders**: 4 school weight sliders + similarity threshold slider in Scoring Weights tab, persisted to `~/.labeling-vector/scoring-weights.json`
+- **Best picks selection**: mini-cluster grouping by 5-minute timestamp proximity → winner per moment → top 5 singletons with dedup → fillup to minimum 5 diverse picks
+- **Visual similarity deduplication**: max(CLIP cosine similarity, color fingerprint cosine similarity) with configurable threshold (default 0.80)
+- **Fillup rule**: if fewer than 5 best picks after initial selection, pulls additional diverse high-scoring photos from mini-clusters
+- **Photo viewer overlay**: full-screen EXIF-orientation-corrected viewer with left/right arrow navigation and escape to close
+- **Color fingerprint**: 48-dim HSB histogram per photo for fast similarity comparison when CLIP embeddings are unavailable
+- **Per-cluster score caching**: scores saved to `.labeling-cache/scoring/cluster_N_scores.json` for instant reload
+- **23 unit tests**: covering all scoring schools, normalization, weight computation, best-picks selection, deduplication, and edge cases
+
+### v3 — `stable-v1`
 
 - **31 event types** (added Celebration, Drinks, Hotel stays; removed Daily Life, Home Renovations, Baby Showers; renamed Baby to focus on child-specific tags only)
 - **Multi-name album titles**: 10% threshold rule + >9.9 high-score rule + selfie detection rule

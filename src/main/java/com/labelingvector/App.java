@@ -1,10 +1,12 @@
 package com.labelingvector;
 
 import com.labelingvector.ui.MainController;
+import com.labelingvector.ui.PhotoViewerOverlay;
 import javafx.application.Application;
 import javafx.fxml.FXMLLoader;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
+import javafx.scene.layout.StackPane;
 import javafx.stage.Stage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -24,9 +26,17 @@ public class App extends Application {
         Parent root = loader.load();
         
         MainController controller = loader.getController();
-        controller.setStage(primaryStage);
         
-        Scene scene = new Scene(root, 1200, 800);
+        // Wrap in StackPane so the photo viewer overlay can layer on top
+        StackPane overlayRoot = new StackPane();
+        overlayRoot.getChildren().add(root);
+        PhotoViewerOverlay viewerOverlay = new PhotoViewerOverlay();
+        overlayRoot.getChildren().add(viewerOverlay);
+        
+        controller.setStage(primaryStage);
+        controller.setPhotoViewerOverlay(viewerOverlay);
+        
+        Scene scene = new Scene(overlayRoot, 1200, 800);
         scene.getStylesheets().add(getClass().getResource("/css/styles.css").toExternalForm());
         
         primaryStage.setTitle("Labeling-vector - AI Photo Labeling");

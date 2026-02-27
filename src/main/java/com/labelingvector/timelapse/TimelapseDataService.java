@@ -3,6 +3,8 @@ package com.labelingvector.timelapse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -32,11 +34,9 @@ public class TimelapseDataService {
     /** Minimum detection confidence to include. */
     private static final float MIN_CONFIDENCE = 0.65f;
 
-    /** Maximum number of frames to keep per 1-hour time window. */
-    private static final int MAX_PER_HOUR = 3;
+    /** Cosine similarity threshold for visual dedup — frames above this are too similar. */
+    private static final float VISUAL_DEDUP_SIM_THRESHOLD = 0.85f;
 
-    /** Maximum gap (seconds) between consecutive photos to be considered a burst. */
-    private static final long BURST_THRESHOLD_SECONDS = 5;
 
     private final Connection dbConnection;
 
@@ -61,7 +61,7 @@ public class TimelapseDataService {
         boolean hasLandmarks = columnExists("face_images", "landmarks");
         boolean hasTimestamp = columnExists("face_images", "photo_timestamp");
 
-        String cols = "face_id, image_path, bbox_x1, bbox_y1, bbox_x2, bbox_y2, confidence, crop_path";
+        String cols = "face_id, image_path, bbox_x1, bbox_y1, bbox_x2, bbox_y2, confidence, crop_path, embedding";
         if (hasLandmarks) cols += ", landmarks";
         if (hasTimestamp) cols += ", photo_timestamp";
 
@@ -80,6 +80,12 @@ public class TimelapseDataService {
                 frame.bboxY2 = rs.getInt("bbox_y2");
                 frame.confidence = rs.getFloat("confidence");
                 frame.cropPath = rs.getString("crop_path");
+
+                // Parse embedding for visual similarity dedup
+                byte[] embBlob = rs.getBytes("embedding");
+                if (embBlob != null) {
+                    frame.embedding = blobToFloatArray(embBlob);
+                }
 
                 // Parse landmarks from BLOB (10 floats: x0,y0,x1,y1,...,x4,y4)
                 if (hasLandmarks) {
@@ -128,17 +134,21 @@ public class TimelapseDataService {
         logger.info("[TIMELAPSE-DATA] After quality filter: {} faces (removed {} too-small or low-conf)",
                 filtered.size(), allFaces.size() - filtered.size());
 
-        // Deduplicate: if same source image has multiple faces of this person, keep largest
+        // ── #4: Compute sharpness scores on face crops ──
+        int sharpnessScored = computeSharpnessScores(filtered);
+        logger.info("[TIMELAPSE-DATA] Sharpness scored: {}/{} faces", sharpnessScored, filtered.size());
+
+        // Deduplicate: if same source image has multiple faces of this person, keep sharpest
         Map<String, TimelapseFrame> bestPerImage = new LinkedHashMap<>();
         for (TimelapseFrame f : filtered) {
             TimelapseFrame existing = bestPerImage.get(f.imagePath);
-            if (existing == null || f.getFaceWidth() > existing.getFaceWidth()) {
+            if (existing == null || f.sharpness > existing.sharpness) {
                 bestPerImage.put(f.imagePath, f);
             }
         }
 
         List<TimelapseFrame> deduped = new ArrayList<>(bestPerImage.values());
-        logger.info("[TIMELAPSE-DATA] After dedup: {} unique images (removed {} duplicates)",
+        logger.info("[TIMELAPSE-DATA] After per-image dedup: {} unique images (removed {} duplicates)",
                 deduped.size(), filtered.size() - deduped.size());
 
         // Sort chronologically
@@ -149,85 +159,21 @@ public class TimelapseDataService {
             return a.timestamp.compareTo(b.timestamp);
         });
 
-        // ── Burst detection: group consecutive photos taken within BURST_THRESHOLD_SECONDS ──
-        // Burst groups get a shared burstGroupId so the renderer can animate them.
-        int nextBurstId = 1;
-        for (int i = 0; i < deduped.size(); i++) {
-            TimelapseFrame curr = deduped.get(i);
-            if (i == 0 || curr.timestamp == null || deduped.get(i - 1).timestamp == null) {
-                continue;
-            }
-            long gapSeconds = java.time.Duration.between(deduped.get(i - 1).timestamp, curr.timestamp).getSeconds();
-            if (gapSeconds >= 0 && gapSeconds <= BURST_THRESHOLD_SECONDS) {
-                TimelapseFrame prev = deduped.get(i - 1);
-                if (prev.burstGroupId == 0) {
-                    prev.burstGroupId = nextBurstId;
-                }
-                curr.burstGroupId = prev.burstGroupId;
-            } else if (deduped.get(i - 1).burstGroupId != 0 && curr.burstGroupId == 0) {
-                // Previous frame ended a burst, advance the ID for the next potential burst
-                nextBurstId++;
-            }
-        }
-        // Advance past the last burst if it exists
-        if (!deduped.isEmpty() && deduped.get(deduped.size() - 1).burstGroupId != 0) {
-            nextBurstId++;
-        }
-
-        // Count burst groups
-        Set<Integer> burstIds = new HashSet<>();
-        for (TimelapseFrame f : deduped) {
-            if (f.burstGroupId != 0) burstIds.add(f.burstGroupId);
-        }
-        long burstFrameCount = deduped.stream().filter(f -> f.burstGroupId != 0).count();
-        if (!burstIds.isEmpty()) {
-            logger.info("[TIMELAPSE-DATA] Detected {} burst groups ({} photos within {}s threshold)",
-                    burstIds.size(), burstFrameCount, BURST_THRESHOLD_SECONDS);
-        }
-
-        // ── Time-window deduplication: max MAX_PER_HOUR images per 1-hour window. ──
-        // Burst groups are always kept intact (all members pass through).
-        // Non-burst photos are capped at MAX_PER_HOUR per 1-hour window.
-        List<TimelapseFrame> timeFiltered = new ArrayList<>();
-        LocalDateTime windowStart = null;
-        int windowCount = 0;
-
-        for (TimelapseFrame f : deduped) {
-            if (f.burstGroupId != 0) {
-                // Always keep burst frames — they will be animated
-                timeFiltered.add(f);
-                continue;
-            }
-            if (f.timestamp == null) {
-                timeFiltered.add(f);
-                continue;
-            }
-            if (windowStart == null || f.timestamp.isAfter(windowStart.plusHours(1))) {
-                windowStart = f.timestamp;
-                windowCount = 1;
-                timeFiltered.add(f);
-            } else if (windowCount < MAX_PER_HOUR) {
-                windowCount++;
-                timeFiltered.add(f);
-            }
-            // else: skip — already have MAX_PER_HOUR non-burst photos in this window
-        }
-
-        int timeSkipped = deduped.size() - timeFiltered.size();
-        if (timeSkipped > 0) {
-            logger.info("[TIMELAPSE-DATA] Time-window filter: kept {} of {} (skipped {} non-burst photos, max {} per hour)",
-                    timeFiltered.size(), deduped.size(), timeSkipped, MAX_PER_HOUR);
-        }
+        // ── #5: Visual similarity dedup (remove near-duplicate consecutive frames) ──
+        List<TimelapseFrame> visualDeduped = removeVisualDuplicates(deduped);
+        logger.info("[TIMELAPSE-DATA] After visual dedup: {} frames (removed {} near-duplicates)",
+                visualDeduped.size(), deduped.size() - visualDeduped.size());
 
         // Log time range
-        if (!timeFiltered.isEmpty()) {
-            TimelapseFrame first = timeFiltered.get(0);
-            TimelapseFrame last = timeFiltered.get(timeFiltered.size() - 1);
-            logger.info("[TIMELAPSE-DATA] Time range: {} to {} ({} frames)",
-                    first.timestamp, last.timestamp, timeFiltered.size());
+        if (!visualDeduped.isEmpty()) {
+            TimelapseFrame first = visualDeduped.get(0);
+            TimelapseFrame last = visualDeduped.get(visualDeduped.size() - 1);
+            long withTs = visualDeduped.stream().filter(f -> f.timestamp != null).count();
+            logger.info("[TIMELAPSE-DATA] Time range: {} to {} ({} frames, {}/{} with timestamps)",
+                    first.timestamp, last.timestamp, visualDeduped.size(), withTs, visualDeduped.size());
         }
 
-        return timeFiltered;
+        return visualDeduped;
     }
 
     /**
@@ -529,6 +475,121 @@ public class TimelapseDataService {
         }
     }
 
+    // ── #4: Sharpness scoring ──
+
+    /**
+     * Compute sharpness scores for face crops using Laplacian variance.
+     * Higher score = sharper image. Uses the grayscale crop from disk.
+     */
+    private int computeSharpnessScores(List<TimelapseFrame> frames) {
+        int scored = 0;
+        for (TimelapseFrame frame : frames) {
+            if (frame.cropPath == null) continue;
+            Path cropFile = Path.of(frame.cropPath);
+            if (!Files.exists(cropFile)) continue;
+            try {
+                BufferedImage crop = ImageIO.read(cropFile.toFile());
+                if (crop != null) {
+                    frame.sharpness = laplacianVariance(crop);
+                    scored++;
+                }
+            } catch (IOException e) {
+                logger.debug("[TIMELAPSE-DATA] Could not read crop for sharpness: {}", cropFile.getFileName());
+            }
+        }
+        return scored;
+    }
+
+    /**
+     * Compute Laplacian variance as a sharpness metric.
+     * Applies a 3x3 Laplacian kernel to the grayscale image and returns the variance
+     * of the response. Higher variance = more edges = sharper.
+     */
+    private static float laplacianVariance(BufferedImage image) {
+        int w = image.getWidth();
+        int h = image.getHeight();
+        if (w < 3 || h < 3) return 0f;
+
+        // Convert to grayscale array
+        int[] gray = new int[w * h];
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                int rgb = image.getRGB(x, y);
+                int r = (rgb >> 16) & 0xFF, g = (rgb >> 8) & 0xFF, b = rgb & 0xFF;
+                gray[y * w + x] = (r * 299 + g * 587 + b * 114) / 1000;
+            }
+        }
+
+        // Apply Laplacian kernel [0,1,0; 1,-4,1; 0,1,0]
+        long sum = 0, sumSq = 0;
+        int count = 0;
+        for (int y = 1; y < h - 1; y++) {
+            for (int x = 1; x < w - 1; x++) {
+                int lap = -4 * gray[y * w + x]
+                        + gray[(y - 1) * w + x]
+                        + gray[(y + 1) * w + x]
+                        + gray[y * w + (x - 1)]
+                        + gray[y * w + (x + 1)];
+                sum += lap;
+                sumSq += (long) lap * lap;
+                count++;
+            }
+        }
+        if (count == 0) return 0f;
+        float mean = (float) sum / count;
+        return (float) sumSq / count - mean * mean; // variance
+    }
+
+    // ── #5: Visual similarity dedup ──
+
+    /**
+     * Remove near-duplicate consecutive frames based on embedding cosine similarity.
+     * When two consecutive frames are too similar (same pose/angle), keep the sharper one.
+     */
+    private List<TimelapseFrame> removeVisualDuplicates(List<TimelapseFrame> sorted) {
+        if (sorted.size() < 2) return sorted;
+
+        List<TimelapseFrame> result = new ArrayList<>();
+        result.add(sorted.get(0));
+
+        for (int i = 1; i < sorted.size(); i++) {
+            TimelapseFrame prev = result.get(result.size() - 1);
+            TimelapseFrame curr = sorted.get(i);
+
+            if (prev.embedding != null && curr.embedding != null) {
+                float sim = cosineSimilarity(prev.embedding, curr.embedding);
+                if (sim >= VISUAL_DEDUP_SIM_THRESHOLD) {
+                    // Too similar — keep the sharper one
+                    if (curr.sharpness > prev.sharpness) {
+                        result.set(result.size() - 1, curr);
+                    }
+                    logger.debug("[TIMELAPSE-DATA] Visual dedup: dropping face {} (sim={} with {})",
+                            curr.sharpness > prev.sharpness ? prev.faceId : curr.faceId,
+                            String.format("%.3f", sim),
+                            curr.sharpness > prev.sharpness ? curr.faceId : prev.faceId);
+                    continue;
+                }
+            }
+            result.add(curr);
+        }
+        return result;
+    }
+
+    /**
+     * Cosine similarity between two float vectors. Returns value in [-1, 1].
+     */
+    private static float cosineSimilarity(float[] a, float[] b) {
+        if (a.length != b.length) return 0f;
+        float dot = 0f, normA = 0f, normB = 0f;
+        for (int i = 0; i < a.length; i++) {
+            dot += a[i] * b[i];
+            normA += a[i] * a[i];
+            normB += b[i] * b[i];
+        }
+        float denom = (float) (Math.sqrt(normA) * Math.sqrt(normB));
+        return denom > 0 ? dot / denom : 0f;
+    }
+
     private static float[] blobToFloatArray(byte[] bytes) {
         float[] arr = new float[bytes.length / 4];
         ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().get(arr);
@@ -558,8 +619,8 @@ public class TimelapseDataService {
         public String cropPath;
         public float[][] landmarks;  // 5 x [x, y], may be null for old DB entries
         public LocalDateTime timestamp;
-        /** Non-zero if this frame belongs to a burst group (photos taken within 5s). */
-        public int burstGroupId = 0;
+        public float[] embedding;     // ArcFace embedding for visual similarity dedup
+        public float sharpness;       // Laplacian variance score (higher = sharper)
 
         public int getFaceWidth() { return bboxX2 - bboxX1; }
         public int getFaceHeight() { return bboxY2 - bboxY1; }

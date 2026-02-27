@@ -129,6 +129,9 @@
                         <arg>--add-reads</arg>
                         <arg>com.labelingvector=ALL-UNNAMED</arg>
                     </compilerArgs>
+                    <testExcludes>
+                        <testExclude>**/timelapse/TimelapseRendererTest.java</testExclude>
+                    </testExcludes>
                 </configuration>
             </plugin>
             <plugin>

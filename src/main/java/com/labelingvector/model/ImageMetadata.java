@@ -22,6 +22,7 @@ public class ImageMetadata {
     private QualityStats quality;
     private ColorStats colors;
     private DebugInfo debug;
+    private float[] clipEmbedding;
     
     public String getVersion() {
         return version;
@@ -109,6 +110,14 @@ public class ImageMetadata {
     
     public void setDebug(DebugInfo debug) {
         this.debug = debug;
+    }
+    
+    public float[] getClipEmbedding() {
+        return clipEmbedding;
+    }
+    
+    public void setClipEmbedding(float[] clipEmbedding) {
+        this.clipEmbedding = clipEmbedding;
     }
     
     public static class QualityStats {

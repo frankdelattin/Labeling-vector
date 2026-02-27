@@ -109,6 +109,8 @@
                                     <CheckBox fx:id="writeXmpCheckbox" text="Write XMP" selected="true"/>
                                     <CheckBox fx:id="writeJsonCheckbox" text="Write JSON" selected="false"/>
                                     <Region HBox.hgrow="ALWAYS"/>
+                                    <Button fx:id="runScoringButton" text="Score Photos" onAction="#onRunScoring"
+                                            styleClass="primary-button" prefWidth="130" prefHeight="35"/>
                                     <Button fx:id="runButton" text="Tag Selected Cluster" onAction="#onRun" 
                                             styleClass="primary-button" prefWidth="180" prefHeight="35"/>
                                     <Button fx:id="runSequenceButton" text="Run Sequence" onAction="#onRunSequence" 
@@ -126,6 +128,22 @@
                                 <Region HBox.hgrow="ALWAYS"/>
                                 <Label fx:id="photoGridCount" text="" styleClass="hint-label"/>
                             </HBox>
+                            
+                            <!-- Best Picks section (visible after scoring) -->
+                            <VBox fx:id="bestPicksSection" visible="false" managed="false">
+                                <HBox spacing="10" alignment="CENTER_LEFT" style="-fx-background-color: #FFF8E1; -fx-padding: 6 12;">
+                                    <Label text="&#x2B50; Best Picks" style="-fx-font-weight: bold; -fx-text-fill: #F57F17;"/>
+                                    <Label fx:id="bestPicksCount" text="" styleClass="hint-label"/>
+                                </HBox>
+                                <ScrollPane fitToHeight="true" prefHeight="130" minHeight="130" maxHeight="130"
+                                            hbarPolicy="AS_NEEDED" vbarPolicy="NEVER"
+                                            style="-fx-background-color: #FFFDE7;">
+                                    <HBox fx:id="bestPicksPane" spacing="6" alignment="CENTER_LEFT">
+                                        <padding><Insets top="6" right="6" bottom="6" left="6"/></padding>
+                                    </HBox>
+                                </ScrollPane>
+                                <Separator/>
+                            </VBox>
                             
                             <ScrollPane fx:id="photoScrollPane" fitToWidth="true" VBox.vgrow="ALWAYS"
                                         styleClass="photo-scroll-pane">
@@ -186,6 +204,45 @@
                     </VBox>
                     
                 </SplitPane>
+            </Tab>
+            
+            <!-- Tab 3: Scoring Weights -->
+            <Tab text="Scoring Weights">
+                <VBox spacing="15" style="-fx-padding: 20;">
+                    <Label text="Photo Scoring Weight Configuration" styleClass="section-label"/>
+                    <Label text="Adjust weights to control how photos are ranked. Changes apply on next scoring run."
+                           styleClass="hint-label" wrapText="true"/>
+                    
+                    <GridPane hgap="15" vgap="10" style="-fx-padding: 10 0 0 0;">
+                        <Label text="Technical Quality:" GridPane.rowIndex="0" GridPane.columnIndex="0"/>
+                        <Slider fx:id="wTechnicalSlider" min="0" max="1" value="0.25" GridPane.rowIndex="0" GridPane.columnIndex="1" GridPane.hgrow="ALWAYS"/>
+                        <Label fx:id="wTechnicalLabel" text="0.25" prefWidth="40" GridPane.rowIndex="0" GridPane.columnIndex="2"/>
+                        
+                        <Label text="Visual Appeal:" GridPane.rowIndex="1" GridPane.columnIndex="0"/>
+                        <Slider fx:id="wVisualAppealSlider" min="0" max="1" value="0.30" GridPane.rowIndex="1" GridPane.columnIndex="1" GridPane.hgrow="ALWAYS"/>
+                        <Label fx:id="wVisualAppealLabel" text="0.30" prefWidth="40" GridPane.rowIndex="1" GridPane.columnIndex="2"/>
+                        
+                        <Label text="Semantic Interest:" GridPane.rowIndex="2" GridPane.columnIndex="0"/>
+                        <Slider fx:id="wSemanticSlider" min="0" max="1" value="0.30" GridPane.rowIndex="2" GridPane.columnIndex="1" GridPane.hgrow="ALWAYS"/>
+                        <Label fx:id="wSemanticLabel" text="0.30" prefWidth="40" GridPane.rowIndex="2" GridPane.columnIndex="2"/>
+                        
+                        <Label text="Context:" GridPane.rowIndex="3" GridPane.columnIndex="0"/>
+                        <Slider fx:id="wContextSlider" min="0" max="1" value="0.15" GridPane.rowIndex="3" GridPane.columnIndex="1" GridPane.hgrow="ALWAYS"/>
+                        <Label fx:id="wContextLabel" text="0.15" prefWidth="40" GridPane.rowIndex="3" GridPane.columnIndex="2"/>
+                        
+                        <Separator GridPane.rowIndex="4" GridPane.columnIndex="0" GridPane.columnSpan="3"/>
+                        
+                        <Label text="Similarity Threshold:" GridPane.rowIndex="5" GridPane.columnIndex="0"/>
+                        <Slider fx:id="wSimilaritySlider" min="0.5" max="0.99" value="0.80" GridPane.rowIndex="5" GridPane.columnIndex="1" GridPane.hgrow="ALWAYS"/>
+                        <Label fx:id="wSimilarityLabel" text="0.80" prefWidth="40" GridPane.rowIndex="5" GridPane.columnIndex="2"/>
+                    </GridPane>
+                    
+                    <HBox spacing="10" alignment="CENTER_LEFT" style="-fx-padding: 10 0 0 0;">
+                        <Button fx:id="resetWeightsButton" text="Reset to Defaults" onAction="#onResetWeights" prefHeight="30"/>
+                        <Region HBox.hgrow="ALWAYS"/>
+                        <Label fx:id="weightsSavedLabel" text="" styleClass="hint-label"/>
+                    </HBox>
+                </VBox>
             </Tab>
             
         </TabPane>

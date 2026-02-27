@@ -3,8 +3,10 @@ package com.labelingvector.ui;
 import com.labelingvector.clip.ClipModel;
 import com.labelingvector.clip.TextEmbeddings;
 import com.labelingvector.dropbox.*;
-import com.labelingvector.face.FaceClusterer;
 import com.labelingvector.face.FacePipeline;
+import com.labelingvector.scoring.PhotoScore;
+import com.labelingvector.scoring.PhotoScoringService;
+import com.labelingvector.scoring.ScoringWeights;
 import com.labelingvector.model.Cluster;
 import com.labelingvector.model.Photo;
 import com.labelingvector.service.*;
@@ -20,6 +22,7 @@ import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
 import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.GridPane;
+import javafx.scene.layout.HBox;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.stage.DirectoryChooser;
@@ -90,6 +93,26 @@ public class MainController {
     @FXML private Label faceGridCount;
     @FXML private Button generateTimelapseButton;
     
+    // Scoring UI (Events tab)
+    @FXML private Button runScoringButton;
+    @FXML private VBox bestPicksSection;
+    @FXML private Label bestPicksCount;
+    @FXML private HBox bestPicksPane;
+    
+    // Scoring Weights tab (4-school ensemble)
+    @FXML private Slider wTechnicalSlider;
+    @FXML private Slider wVisualAppealSlider;
+    @FXML private Slider wSemanticSlider;
+    @FXML private Slider wContextSlider;
+    @FXML private Slider wSimilaritySlider;
+    @FXML private Label wTechnicalLabel;
+    @FXML private Label wVisualAppealLabel;
+    @FXML private Label wSemanticLabel;
+    @FXML private Label wContextLabel;
+    @FXML private Label wSimilarityLabel;
+    @FXML private Button resetWeightsButton;
+    @FXML private Label weightsSavedLabel;
+    
     private Stage stage;
     private ClipModel clipModel;
     private TextEmbeddings textEmbeddings;
@@ -112,6 +135,16 @@ public class MainController {
     private FacePipeline facePipeline;
     private Connection faceDbConnection;
     private ObservableList<FacePipeline.FaceClusterInfo> faceClusters;
+    
+    // Photo viewer overlay
+    private PhotoViewerOverlay photoViewerOverlay;
+    
+    // Photo scoring
+    private PhotoScoringService scoringService;
+    private ScoringWeights scoringWeights;
+    private static final Path WEIGHTS_PATH = Path.of(System.getProperty("user.home"),
+            ".labeling-vector", "scoring-weights.json");
+    private final Map<Integer, List<PhotoScore>> clusterBestPicks = new HashMap<>();
     
     // Dropbox integration
     private DropboxAuthService dropboxAuth;
@@ -141,10 +174,12 @@ public class MainController {
         setupClusterSpinners();
         setupThresholdSliders();
         initializeFaceTab();
+        initializeScoringWeightsTab();
         
         progressBar.setVisible(false);
         runButton.setDisable(true);
         runSequenceButton.setDisable(true);
+        if (runScoringButton != null) runScoringButton.setDisable(true);
         
         statusLabel.setText("Select a folder to begin");
     }
@@ -189,6 +224,11 @@ public class MainController {
     
     public void setStage(Stage stage) {
         this.stage = stage;
+    }
+    
+    public void setPhotoViewerOverlay(PhotoViewerOverlay overlay) {
+        this.photoViewerOverlay = overlay;
+        logger.info("[VIEWER] Photo viewer overlay installed");
     }
     
     @FXML
@@ -507,6 +547,7 @@ public class MainController {
             dropboxButton.setDisable(false);
             runButton.setDisable(false);
             runSequenceButton.setDisable(false);
+            if (runScoringButton != null) runScoringButton.setDisable(false);
             loadedFromCache = true;
             // Set currentPhotoFolder to the thumbnail cache dir so cache saving works
             currentPhotoFolder = Path.of(System.getProperty("user.home"),
@@ -658,6 +699,7 @@ public class MainController {
                 cachedClusters.size(), totalPhotos, taggedPhotos));
             
             runButton.setDisable(false);
+            if (runScoringButton != null) runScoringButton.setDisable(false);
             // Enable sequence button immediately — no CLIP model needed for rescoring cached tags
             runSequenceButton.setDisable(false);
             
@@ -719,6 +761,7 @@ public class MainController {
             statusLabel.setText(String.format("Loaded %d photos in %d clusters", 
                 photos.size(), clusterList.size()));
             runButton.setDisable(false);
+            if (runScoringButton != null) runScoringButton.setDisable(false);
             
             initializeModelIfNeeded();
         });
@@ -1167,6 +1210,14 @@ public class MainController {
         photoGridTitle.setText("Cluster " + cluster.getId());
         photoGridCount.setText(cluster.getPhotoCount() + " photos");
         
+        // Show cached best picks for this cluster, or hide
+        List<PhotoScore> cachedPicks = clusterBestPicks.get(cluster.getId());
+        if (cachedPicks != null && !cachedPicks.isEmpty()) {
+            displayBestPicks(cachedPicks);
+        } else {
+            hideBestPicks();
+        }
+        
         // During sequence run, skip thumbnail loading to save memory and time
         if (sequenceRunning) {
             statusLabel.setText(String.format("Sequence: cluster %d (%d photos) - thumbnails skipped",
@@ -1183,6 +1234,13 @@ public class MainController {
                 cachedThumb = thumbnailCacheService.getCachedThumbnail(photo, currentPhotoFolder);
             }
             PhotoTile tile = new PhotoTile(photo, cachedThumb);
+            final int tileIndex = currentTiles.size();
+            tile.setOnMouseClicked(e -> {
+                if (photoViewerOverlay != null && cluster.getPhotos() != null) {
+                    photoViewerOverlay.showPhoto(cluster.getPhotos(), tileIndex, currentPhotoFolder);
+                }
+            });
+            tile.setStyle(tile.getStyle() + "-fx-cursor: hand;");
             currentTiles.add(tile);
         }
         photoFlowPane.getChildren().setAll(currentTiles);
@@ -1846,5 +1904,218 @@ public class MainController {
         }));
         
         new Thread(task, "timelapse-gen").start();
+    }
+    
+    // =====================================================================
+    //  PHOTO SCORING (Events tab)
+    // =====================================================================
+    
+    private void initializeScoringWeightsTab() {
+        scoringWeights = ScoringWeights.load(WEIGHTS_PATH);
+        applyWeightsToSliders(scoringWeights);
+        
+        bindWeightSlider(wTechnicalSlider, wTechnicalLabel);
+        bindWeightSlider(wVisualAppealSlider, wVisualAppealLabel);
+        bindWeightSlider(wSemanticSlider, wSemanticLabel);
+        bindWeightSlider(wContextSlider, wContextLabel);
+        bindWeightSlider(wSimilaritySlider, wSimilarityLabel);
+        
+        logger.info("[SCORING-UI] Scoring weights tab initialized: {}", scoringWeights);
+    }
+    
+    private void bindWeightSlider(Slider slider, Label label) {
+        if (slider == null || label == null) return;
+        label.setText(String.format("%.2f", slider.getValue()));
+        slider.valueProperty().addListener((obs, old, val) -> {
+            label.setText(String.format("%.2f", val.doubleValue()));
+            readWeightsFromSliders();
+            scoringWeights.save(WEIGHTS_PATH);
+            if (weightsSavedLabel != null) weightsSavedLabel.setText("Weights saved");
+        });
+    }
+    
+    private void readWeightsFromSliders() {
+        if (scoringWeights == null) scoringWeights = new ScoringWeights();
+        if (wTechnicalSlider != null) scoringWeights.wTechnical = (float) wTechnicalSlider.getValue();
+        if (wVisualAppealSlider != null) scoringWeights.wVisualAppeal = (float) wVisualAppealSlider.getValue();
+        if (wSemanticSlider != null) scoringWeights.wSemantic = (float) wSemanticSlider.getValue();
+        if (wContextSlider != null) scoringWeights.wContext = (float) wContextSlider.getValue();
+        if (wSimilaritySlider != null) scoringWeights.similarityThreshold = (float) wSimilaritySlider.getValue();
+    }
+    
+    private void applyWeightsToSliders(ScoringWeights w) {
+        if (w == null) return;
+        if (wTechnicalSlider != null) wTechnicalSlider.setValue(w.wTechnical);
+        if (wVisualAppealSlider != null) wVisualAppealSlider.setValue(w.wVisualAppeal);
+        if (wSemanticSlider != null) wSemanticSlider.setValue(w.wSemantic);
+        if (wContextSlider != null) wContextSlider.setValue(w.wContext);
+        if (wSimilaritySlider != null) wSimilaritySlider.setValue(w.similarityThreshold);
+    }
+    
+    @FXML
+    private void onResetWeights() {
+        scoringWeights = new ScoringWeights();
+        applyWeightsToSliders(scoringWeights);
+        scoringWeights.save(WEIGHTS_PATH);
+        if (weightsSavedLabel != null) weightsSavedLabel.setText("Reset to defaults");
+        logger.info("[SCORING-UI] Weights reset to defaults");
+    }
+    
+    @FXML
+    private void onRunScoring() {
+        Cluster selected = clusterListView.getSelectionModel().getSelectedItem();
+        if (selected == null) {
+            showAlert("Select a photo cluster first.");
+            return;
+        }
+        if (currentPhotoFolder == null) {
+            showAlert("No photo folder loaded.");
+            return;
+        }
+        
+        int clusterId = selected.getId();
+        List<Photo> clusterPhotos = selected.getPhotos();
+        String clusterLabel = selected.getLabel() != null ? selected.getLabel() : "Cluster " + clusterId;
+        
+        logger.info("[SCORING-UI] ========== Running scoring for '{}' (cluster {}, {} photos) ==========",
+                clusterLabel, clusterId, clusterPhotos.size());
+        
+        readWeightsFromSliders();
+        
+        statusLabel.setText("Scoring photos for " + clusterLabel + "...");
+        progressBar.setVisible(true);
+        progressBar.setProgress(-1);
+        if (runScoringButton != null) runScoringButton.setDisable(true);
+        
+        Task<List<PhotoScore>> task = new Task<>() {
+            @Override
+            protected List<PhotoScore> call() {
+                scoringService = new PhotoScoringService();
+                if (clipModel != null && clipModel.isInitialized()) {
+                    scoringService.setClipModel(clipModel);
+                }
+                if (textEmbeddings != null) {
+                    scoringService.setTextEmbeddings(textEmbeddings);
+                }
+                // Use pre-cached thumbnail JPEGs for fast scoring
+                Path thumbDir = currentPhotoFolder.resolve(".labeling-cache").resolve("thumbnails");
+                if (java.nio.file.Files.isDirectory(thumbDir)) {
+                    scoringService.setThumbnailDir(thumbDir);
+                }
+                scoringService.setProgressCallback((current, total) ->
+                    Platform.runLater(() -> {
+                        statusLabel.setText(String.format("Scoring %s: %d/%d photos", clusterLabel, current, total));
+                        if (total > 0) progressBar.setProgress((double) current / total);
+                    }));
+                return scoringService.scoreCluster(clusterId, clusterPhotos, currentPhotoFolder, scoringWeights);
+            }
+        };
+        
+        task.setOnSucceeded(e -> Platform.runLater(() -> {
+            progressBar.setVisible(false);
+            if (runScoringButton != null) runScoringButton.setDisable(false);
+            
+            List<PhotoScore> scores = task.getValue();
+            List<PhotoScore> bestPicks = PhotoScoringService.selectBestPicks(scores, 0.80f);
+            
+            clusterBestPicks.put(clusterId, bestPicks);
+            displayBestPicks(bestPicks);
+            
+            statusLabel.setText(String.format("Scoring complete for %s: %d photos scored, %d best picks",
+                    clusterLabel, scores.size(), bestPicks.size()));
+            logger.info("[SCORING-UI] Scoring complete: {} photos, {} best picks",
+                    scores.size(), bestPicks.size());
+        }));
+        
+        task.setOnFailed(e -> Platform.runLater(() -> {
+            progressBar.setVisible(false);
+            if (runScoringButton != null) runScoringButton.setDisable(false);
+            Throwable ex = task.getException();
+            logger.error("[SCORING-UI] Scoring failed", ex);
+            statusLabel.setText("Scoring failed: " + ex.getMessage());
+            showAlert("Scoring failed:\n" + ex.getMessage());
+        }));
+        
+        new Thread(task, "photo-scoring").start();
+    }
+    
+    private void displayBestPicks(List<PhotoScore> bestPicks) {
+        if (bestPicksSection == null || bestPicksPane == null) return;
+        
+        bestPicksPane.getChildren().clear();
+        
+        if (bestPicks.isEmpty()) {
+            hideBestPicks();
+            return;
+        }
+        
+        for (PhotoScore pick : bestPicks) {
+            String imgPath = pick.imagePath;
+            if (imgPath == null || imgPath.isBlank()) continue;
+            
+            try {
+                // Use pre-cached thumbnail JPEG when available (fast, no HEIC conversion)
+                Image img = null;
+                if (currentPhotoFolder != null) {
+                    String fileName = Path.of(imgPath).getFileName().toString();
+                    int dotIdx = fileName.lastIndexOf('.');
+                    String baseName = dotIdx > 0 ? fileName.substring(0, dotIdx) : fileName;
+                    Path thumbPath = currentPhotoFolder.resolve(".labeling-cache").resolve("thumbnails").resolve(baseName + ".jpg");
+                    if (Files.exists(thumbPath)) {
+                        img = new Image(new FileInputStream(thumbPath.toFile()), 110, 110, true, true);
+                    }
+                }
+                if (img == null) {
+                    java.awt.image.BufferedImage bimg = com.labelingvector.util.ImageUtils.loadThumbnail(Path.of(imgPath), 110);
+                    img = javafx.embed.swing.SwingFXUtils.toFXImage(bimg, null);
+                    bimg.flush();
+                }
+                ImageView iv = new ImageView(img);
+                iv.setFitWidth(110);
+                iv.setFitHeight(110);
+                iv.setPreserveRatio(true);
+                
+                Label scoreBadge = new Label(String.format("%.1f", pick.finalScore));
+                scoreBadge.setStyle("-fx-background-color: #F57F17; -fx-text-fill: white; " +
+                        "-fx-font-weight: bold; -fx-font-size: 11; -fx-padding: 1 4; " +
+                        "-fx-background-radius: 3;");
+                StackPane.setAlignment(scoreBadge, javafx.geometry.Pos.TOP_RIGHT);
+                StackPane.setMargin(scoreBadge, new javafx.geometry.Insets(3, 3, 0, 0));
+                
+                StackPane tile = new StackPane(iv, scoreBadge);
+                tile.setStyle("-fx-border-color: #F9A825; -fx-border-width: 2; -fx-padding: 2; " +
+                        "-fx-background-color: white;");
+                tile.setPrefSize(116, 116);
+                
+                Tooltip tooltip = new Tooltip(String.format("Score: %.1f / 10\nGroup: %d\n%s",
+                        pick.finalScore, pick.similarityGroup, Path.of(imgPath).getFileName()));
+                Tooltip.install(tile, tooltip);
+                
+                final int pickIndex = bestPicksPane.getChildren().size();
+                tile.setOnMouseClicked(ev -> {
+                    if (photoViewerOverlay != null) {
+                        photoViewerOverlay.showBestPick(bestPicks, pickIndex, currentPhotoFolder);
+                    }
+                });
+                tile.setStyle(tile.getStyle() + "-fx-cursor: hand;");
+                
+                bestPicksPane.getChildren().add(tile);
+            } catch (Exception ex) {
+                logger.debug("[SCORING-UI] Failed to load best pick thumbnail: {}", imgPath);
+            }
+        }
+        
+        if (bestPicksCount != null) {
+            bestPicksCount.setText(bestPicks.size() + " selected");
+        }
+        bestPicksSection.setVisible(true);
+        bestPicksSection.setManaged(true);
+    }
+    
+    private void hideBestPicks() {
+        if (bestPicksSection != null) {
+            bestPicksSection.setVisible(false);
+            bestPicksSection.setManaged(false);
+        }
     }
 }

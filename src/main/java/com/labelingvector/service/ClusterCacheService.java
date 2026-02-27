@@ -256,6 +256,12 @@ public class ClusterCacheService {
             obj.add("debug", gson.toJsonTree(meta.getDebug()));
         }
 
+        if (meta.getClipEmbedding() != null) {
+            JsonArray embArr = new JsonArray();
+            for (float v : meta.getClipEmbedding()) embArr.add(v);
+            obj.add("clipEmbedding", embArr);
+        }
+
         return obj;
     }
 
@@ -408,6 +414,13 @@ public class ClusterCacheService {
         }
         if (obj.has("debug") && !obj.get("debug").isJsonNull()) {
             meta.setDebug(gson.fromJson(obj.get("debug"), ImageMetadata.DebugInfo.class));
+        }
+
+        if (obj.has("clipEmbedding") && !obj.get("clipEmbedding").isJsonNull()) {
+            JsonArray embArr = obj.getAsJsonArray("clipEmbedding");
+            float[] emb = new float[embArr.size()];
+            for (int i = 0; i < embArr.size(); i++) emb[i] = embArr.get(i).getAsFloat();
+            meta.setClipEmbedding(emb);
         }
 
         return meta;

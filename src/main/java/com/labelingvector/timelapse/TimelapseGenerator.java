@@ -115,20 +115,8 @@ public class TimelapseGenerator {
 
             logger.info("[TIMELAPSE] {} frames aligned at {}x{}", alignedPaths.size(), outputSize, outputSize);
 
-            // Build burst group ID array for aligned frames.
-            // The aligner returns paths in order but may skip failed frames,
-            // so we need the mapping from the aligner.
-            int[] burstGroupIds = aligner.getAlignedBurstGroupIds();
-            int burstGroupCount = 0;
-            java.util.Set<Integer> seenBurstIds = new java.util.HashSet<>();
-            for (int bg : burstGroupIds) {
-                if (bg != 0) seenBurstIds.add(bg);
-            }
-            burstGroupCount = seenBurstIds.size();
-            if (burstGroupCount > 0) {
-                logger.info("[TIMELAPSE] {} burst groups will be animated with optical flow interpolation",
-                        burstGroupCount);
-            }
+            // Build timestamp list for aligned frames (used by renderer for adaptive hold)
+            List<java.time.LocalDateTime> alignedTimestamps = aligner.getAlignedTimestamps();
 
             // ── Stage 3: Color normalization ──
             if (colorNormalization) {
@@ -160,7 +148,7 @@ public class TimelapseGenerator {
             reportProgress("Rendering transitions...", 65, 100);
 
             TimelapseRenderer renderer = new TimelapseRenderer(holdDuration, transitionDuration, fps);
-            List<Path> renderedFrames = renderer.renderSequence(alignedPaths, burstGroupIds, renderDir,
+            List<Path> renderedFrames = renderer.renderSequence(alignedPaths, alignedTimestamps, renderDir,
                     (current, total) -> reportProgress("Rendering frame " + current + "/" + total,
                             65 + (int) (20.0 * current / total), 100));
 

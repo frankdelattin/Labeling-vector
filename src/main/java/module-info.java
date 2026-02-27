@@ -24,6 +24,7 @@ module com.labelingvector {
     opens com.labelingvector.clip to com.google.gson;
     opens com.labelingvector.dropbox to com.google.gson;
     opens com.labelingvector.face to com.google.gson;
+    opens com.labelingvector.scoring to com.google.gson;
     
     exports com.labelingvector;
     exports com.labelingvector.ui;
@@ -33,4 +34,5 @@ module com.labelingvector {
     exports com.labelingvector.util;
     exports com.labelingvector.dropbox;
     exports com.labelingvector.face;
+    exports com.labelingvector.scoring;
 }
