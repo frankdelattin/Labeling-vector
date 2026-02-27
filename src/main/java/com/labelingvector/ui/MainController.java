@@ -145,6 +145,9 @@ public class MainController {
     private static final Path WEIGHTS_PATH = Path.of(System.getProperty("user.home"),
             ".labeling-vector", "scoring-weights.json");
     private final Map<Integer, List<PhotoScore>> clusterBestPicks = new HashMap<>();
+    private final Map<Integer, List<PhotoScore>> clusterAllScores = new HashMap<>();
+    @FXML private CheckBox showScoresCheckbox;
+    @FXML private CheckBox showTagsCheckbox;
     
     // Dropbox integration
     private DropboxAuthService dropboxAuth;
@@ -180,6 +183,24 @@ public class MainController {
         runButton.setDisable(true);
         runSequenceButton.setDisable(true);
         if (runScoringButton != null) runScoringButton.setDisable(true);
+        
+        // Toggle tag labels visibility on all photo tiles
+        if (showTagsCheckbox != null) {
+            showTagsCheckbox.selectedProperty().addListener((obs, old, selected) -> {
+                for (PhotoTile tile : currentTiles) {
+                    tile.setTagsVisible(selected);
+                }
+            });
+        }
+        
+        // Toggle score overlay visibility on all photo tiles
+        if (showScoresCheckbox != null) {
+            showScoresCheckbox.selectedProperty().addListener((obs, old, selected) -> {
+                for (PhotoTile tile : currentTiles) {
+                    tile.setScoreVisible(selected);
+                }
+            });
+        }
         
         statusLabel.setText("Select a folder to begin");
     }
@@ -1252,6 +1273,12 @@ public class MainController {
                 cluster.getPhotoCount(), tagged));
         }
         
+        // Apply cached scores to tiles if available
+        List<PhotoScore> cachedScores = clusterAllScores.get(cluster.getId());
+        if (cachedScores != null) {
+            applyScoresToTiles(cachedScores);
+        }
+        
         statusLabel.setText(String.format("Showing cluster %d: %d photos", 
             cluster.getId(), cluster.getPhotoCount()));
         logger.debug("Displayed {} photo tiles for cluster {}", currentTiles.size(), cluster.getId());
@@ -2016,14 +2043,19 @@ public class MainController {
             if (runScoringButton != null) runScoringButton.setDisable(false);
             
             List<PhotoScore> scores = task.getValue();
+            clusterAllScores.put(clusterId, scores);
+            
             List<PhotoScore> bestPicks = PhotoScoringService.selectBestPicks(scores, 0.80f);
+            // Filter out best picks scoring below 4.0 (documents, useless objects)
+            bestPicks.removeIf(p -> p.finalScore < 4.0f);
             
             clusterBestPicks.put(clusterId, bestPicks);
             displayBestPicks(bestPicks);
+            applyScoresToTiles(scores);
             
             statusLabel.setText(String.format("Scoring complete for %s: %d photos scored, %d best picks",
                     clusterLabel, scores.size(), bestPicks.size()));
-            logger.info("[SCORING-UI] Scoring complete: {} photos, {} best picks",
+            logger.info("[SCORING-UI] Scoring complete: {} photos, {} best picks (filtered <4.0)",
                     scores.size(), bestPicks.size());
         }));
         
@@ -2112,6 +2144,27 @@ public class MainController {
         bestPicksSection.setManaged(true);
     }
     
+    /**
+     * Apply scores to the current photo tiles, showing score badge + breakdown under tags.
+     */
+    private void applyScoresToTiles(List<PhotoScore> scores) {
+        if (scores == null || currentTiles.isEmpty()) return;
+        // Build lookup by image path
+        Map<String, PhotoScore> scoreByPath = new HashMap<>();
+        for (PhotoScore s : scores) {
+            if (s.imagePath != null) scoreByPath.put(s.imagePath, s);
+        }
+        boolean visible = showScoresCheckbox != null && showScoresCheckbox.isSelected();
+        for (PhotoTile tile : currentTiles) {
+            String path = tile.getPhoto().getFilePath().toString();
+            PhotoScore score = scoreByPath.get(path);
+            if (score != null) {
+                tile.setScore(score);
+                tile.setScoreVisible(visible);
+            }
+        }
+    }
+
     private void hideBestPicks() {
         if (bestPicksSection != null) {
             bestPicksSection.setVisible(false);

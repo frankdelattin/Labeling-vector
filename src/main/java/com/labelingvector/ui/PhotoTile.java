@@ -154,6 +154,54 @@ public class PhotoTile extends VBox {
         tagContainer.getChildren().add(chipPane);
     }
 
+    private VBox scoreContainer;
+
+    /**
+     * Display scoring information under the tags, matching the best-picks badge style.
+     */
+    public void setScore(com.labelingvector.scoring.PhotoScore score) {
+        if (scoreContainer == null) {
+            scoreContainer = new VBox(1);
+            scoreContainer.setAlignment(Pos.TOP_CENTER);
+            getChildren().add(scoreContainer);
+        }
+        scoreContainer.getChildren().clear();
+        if (score == null) return;
+
+        Label scoreBadge = new Label(String.format("%.1f", score.finalScore));
+        String badgeColor = score.finalScore >= 7 ? "#F57F17" : score.finalScore >= 5 ? "#FF9800" : "#9E9E9E";
+        scoreBadge.setStyle(String.format(
+                "-fx-background-color: %s; -fx-text-fill: white; -fx-font-weight: bold; " +
+                "-fx-font-size: 14; -fx-padding: 1 6; -fx-background-radius: 3;", badgeColor));
+
+        Label breakdown = new Label(String.format("T:%.0f V:%.0f S:%.0f",
+                score.schoolTechnical * 100, score.schoolVisualAppeal * 100, score.schoolSemantic * 100));
+        breakdown.setStyle("-fx-font-size: 11px; -fx-text-fill: #888;");
+
+        FlowPane row = new FlowPane(4, 0);
+        row.setAlignment(Pos.CENTER);
+        row.getChildren().addAll(scoreBadge, breakdown);
+        scoreContainer.getChildren().add(row);
+    }
+
+    /**
+     * Show or hide the tag labels section.
+     */
+    public void setTagsVisible(boolean visible) {
+        tagContainer.setVisible(visible);
+        tagContainer.setManaged(visible);
+    }
+
+    /**
+     * Show or hide the score section.
+     */
+    public void setScoreVisible(boolean visible) {
+        if (scoreContainer != null) {
+            scoreContainer.setVisible(visible);
+            scoreContainer.setManaged(visible);
+        }
+    }
+
     /**
      * Release the image held by this tile to free memory.
      */

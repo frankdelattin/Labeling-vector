@@ -108,6 +108,8 @@
                                     <CheckBox fx:id="useCropsCheckbox" text="Use crops" selected="true"/>
                                     <CheckBox fx:id="writeXmpCheckbox" text="Write XMP" selected="true"/>
                                     <CheckBox fx:id="writeJsonCheckbox" text="Write JSON" selected="false"/>
+                                    <CheckBox fx:id="showTagsCheckbox" text="Show Tags" selected="true"/>
+                                    <CheckBox fx:id="showScoresCheckbox" text="Show Scores" selected="true"/>
                                     <Region HBox.hgrow="ALWAYS"/>
                                     <Button fx:id="runScoringButton" text="Score Photos" onAction="#onRunScoring"
                                             styleClass="primary-button" prefWidth="130" prefHeight="35"/>

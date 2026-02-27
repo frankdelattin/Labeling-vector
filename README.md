@@ -531,6 +531,28 @@ Scores are cached per-cluster in `.labeling-cache/scoring/`:
 
 Each file contains the full `PhotoScore` array including all raw metrics, normalized values, school sub-scores, fingerprints, and the final score. Re-scoring overwrites the cache.
 
+### Score Overlay & Display Toggles
+
+After scoring, every photo tile in the grid shows its score information **below the tag chips**:
+
+| Element | Format | Style |
+|---|---|---|
+| **Score badge** | `7.2` | Colored background: gold (#F57F17) for ≥7, orange (#FF9800) for ≥5, grey (#9E9E9E) for <5 |
+| **School breakdown** | `T:65 V:80 S:45` | Grey text showing Technical, Visual, Semantic sub-scores as percentages (0–100) |
+
+Two **toggle checkboxes** in the Events tab settings bar control visibility:
+
+| Checkbox | Default | Effect |
+|---|---|---|
+| **Show Tags** | ✓ On | Shows/hides the tag label chips (top_tags, scenes, objects, activities, properties) on all tiles |
+| **Show Scores** | ✓ On | Shows/hides the score badge and sub-score breakdown on all tiles |
+
+Scores persist across cluster switches — selecting a previously-scored cluster immediately re-applies scores to tiles without re-scoring.
+
+### Best Pick Quality Filter
+
+Best picks with `finalScore < 4.0` are automatically removed after selection. This filters out low-quality images such as screenshots, scanned documents, and uninteresting objects that occasionally pass through the scoring pipeline.
+
 ---
 
 ## Complete Event Type Definitions (31 Types)
@@ -781,7 +803,16 @@ This generates `embeddings_v1.bin` (float16) and `index_v1.json` in `src/main/re
 
 ## Version History
 
-### v4 (current) — `stable-v4-photo-scoring`
+### v5 (current) — `stable-v5-score-overlay`
+
+- **Score overlay on all photo tiles**: Every photo tile displays the final score (colored badge: gold ≥7, orange ≥5, grey <5) plus per-school breakdown (`T:65 V:80 S:45`) directly under the tag chips
+- **Show Tags toggle**: Checkbox in the Events tab settings bar to show/hide tag label chips on all photo tiles
+- **Show Scores toggle**: Checkbox in the Events tab settings bar to show/hide score badges and sub-score breakdowns on all photo tiles
+- **Cached score display**: Scores are applied to tiles on cluster selection if previously scored, surviving cluster switches without re-scoring
+- **Best pick quality filter**: Best picks with `finalScore < 4.0` are automatically excluded — filters out documents, screenshots, and mundane objects
+- **All-scores storage**: Full `PhotoScore` list per cluster is now stored in memory alongside best picks, enabling per-tile score lookup by image path
+
+### v4 — `stable-v4-photo-scoring`
 
 - **4-school ensemble photo scoring engine**: Technical Quality, Visual Appeal, Semantic Interest, Context — each producing independent [0,1] sub-scores combined into a 1–10 final score
 - **Pixel-level quality metrics**: sharpness (Laplacian variance), center sharpness, noise estimation, exposure analysis, contrast, histogram quality, color richness, saturation, warmth, sky presence, rule-of-thirds composition
